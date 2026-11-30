@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Offline test suite for abos-gh-app against a mock GitHub API.
+# Usage: tests/run_tests.sh [--keychain]   (--keychain also exercises the macOS keychain backend)
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TOOL="$HERE/../bin/abos-gh-app"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/abos-gh-app-test.XXXXXX")"
+PORT=$((20000 + RANDOM % 20000))
+PASS=0; FAIL=0
+BACKENDS="file"; [ "${1:-}" = "--keychain" ] && BACKENDS="file keychain"
+
+cleanup() {
+  [ -n "${MOCK_PID:-}" ] && kill "$MOCK_PID" 2>/dev/null
+  for b in $BACKENDS; do ABOS_HOME="$WORK/home-$b" "$TOOL" --profile "t-$b" forget >/dev/null 2>&1; done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
+check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+mints() { jq -r .mints "$WORK/state.json"; }
+
+openssl genrsa -out "$WORK/key.pem" 2048 2>/dev/null
+openssl rsa -in "$WORK/key.pem" -pubout -out "$WORK/pub.pem" 2>/dev/null
+openssl genrsa -out "$WORK/wrong.pem" 2048 2>/dev/null
+MOCK_FAIL_REPO_FILE="$WORK/fail-repo" MOCK_TOKEN_TTL=3000 python3 -I "$HERE/mock_github.py" "$PORT" "$WORK/pub.pem" 123456 "$WORK/state.json" &
+MOCK_PID=$!
+for _ in $(seq 50); do curl -s "http://127.0.0.1:$PORT/app" >/dev/null 2>&1 && break; sleep 0.1; done
+
+export ABOS_GH_API_URL="http://127.0.0.1:$PORT" ABOS_GH_SKIP_GIT=1 ABOS_GH_SKIP_GH=1
+
+for B in $BACKENDS; do
+  echo "backend: $B"
+  export ABOS_HOME="$WORK/home-$B"
+  T() { "$TOOL" --profile "t-$B" "$@"; }
+
+  # setup
+  check "rejects non-key file" bash -c "! '$TOOL' --profile t-$B import-key '$HERE/run_tests.sh' --app-id 1 --owner x"
+  check "rejects non-numeric app id" bash -c "! '$TOOL' --profile t-$B import-key '$WORK/key.pem' --app-id abc --owner x"
+  if T import-key "$WORK/key.pem" --app-id 123456 --owner example-owner --backend "$B" 2>"$WORK/imp.err"; then
+    ok "import-key + discover"
+  else bad "import-key + discover" "$(cat "$WORK/imp.err")"; fi
+  check "config records installation" grep -qx 'INSTALLATION_ID=4242' "$ABOS_HOME/github-app/t-$B/config.env"
+  check "config records bot login" grep -qx 'BOT_LOGIN=test-agent-app\[bot\]' "$ABOS_HOME/github-app/t-$B/config.env"
+  check "config dir is private" bash -c "[ \"\$(stat -f %Lp '$ABOS_HOME/github-app/t-$B')\" = 700 ]"
+  if [ "$B" = file ]; then
+    # the file backend DOES hold the key at rest (base64); it must at least be owner-only.
+    check "file backend secrets are owner-only (0600)" bash -c "[ \"\$(stat -f %Lp '$ABOS_HOME/github-app/t-$B/secrets/private-key')\" = 600 ]"
+  fi
+  check "status does not leak key or token" bash -c "! '$TOOL' --profile t-$B status | grep -qE 'PRIVATE|ghs_'"
+
+  # tokens, caching, renewal
+  T revoke 2>/dev/null; m0="$(mints)"
+  tok1="$(T token)"; tok2="$(T token)"
+  [ -n "$tok1" ] && [ "$tok1" = "$tok2" ] && [ "$(mints)" = $((m0 + 1)) ] && ok "token minted once then cached" || bad "token caching" "tok1=$tok1 tok2=$tok2 mints=$(mints)"
+  tok3="$(T token --min-ttl 3499)"
+  [ "$tok3" != "$tok1" ] && [ "$(mints)" = $((m0 + 2)) ] && ok "renews when remaining ttl below threshold" || bad "renewal" "tok3=$tok3"
+  tokr="$(T token --repos repo-one --perms '{"issues":"write"}')"
+  [ -n "$tokr" ] && [ "$tokr" != "$tok3" ] && ok "down-scoped token is separate" || bad "down-scoped token"
+  check "rejects scope wider than installation" bash -c "! '$TOOL' --profile t-$B token --perms '{\"administration\":\"write\"}'"
+  check "rejects malformed repo list" bash -c "! '$TOOL' --profile t-$B token --repos 'a b'"
+
+  # concurrency: parallel callers with a stale cache should cause a single mint
+  T revoke 2>/dev/null
+  m0="$(mints)"
+  pids=""
+  for i in 1 2 3 4 5 6; do ( T token > "$WORK/par.$i" ) & pids="$pids $!"; done
+  for p in $pids; do wait "$p"; done
+  [ "$(mints)" = $((m0 + 1)) ] && [ "$(sort -u "$WORK"/par.* | wc -l | tr -d ' ')" = 1 ] && ok "concurrent callers share one mint" || bad "concurrency" "mints delta $(( $(mints) - m0 ))"
+  rm -f "$WORK"/par.*
+
+  # JWT is really verified: wrong key must fail
+  cp "$ABOS_HOME/github-app/t-$B/config.env" "$WORK/config.bak"
+  "$TOOL" --profile "t-$B-wrong" import-key "$WORK/wrong.pem" --app-id 123456 --owner example-owner --backend "$B" >/dev/null 2>&1
+  [ $? -ne 0 ] && ok "wrong private key rejected by server" || bad "wrong key accepted"
+  "$TOOL" --profile "t-$B-wrong" forget >/dev/null 2>&1
+
+  # git credential helper
+  out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | T git-credential get)"
+  printf '%s' "$out" | grep -q '^password=ghs_mock' && ok "credential helper answers for owner" || bad "credential helper owner" "$out"
+  out="$(printf 'protocol=https\nhost=github.com\npath=someone-else/repo.git\n\n' | T git-credential get)"
+  [ "$out" = "quit=1" ] && ok "credential helper refuses other owners (quit=1)" || bad "helper leaked to other owner" "$out"
+  out="$(printf 'protocol=https\nhost=gitlab.com\npath=example-owner/r.git\n\n' | T git-credential get)"
+  [ "$out" = "quit=1" ] && ok "credential helper refuses other hosts (quit=1)" || bad "helper leaked to other host" "$out"
+  # fail closed without a path or with dot segments, and say quit=1
+  out="$(printf 'protocol=https\nhost=github.com\n\n' | T git-credential get)"
+  [ "$out" = "quit=1" ] && ok "helper refuses (quit=1) when git sends no path" || bad "helper without path" "$out"
+  out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/../other/x.git\n\n' | T git-credential get)"
+  [ "$out" = "quit=1" ] && ok "helper refuses dot-segment owner bypass" || bad "helper dot segments" "$out"
+  out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/a/b.git\n\n' | T git-credential get)"
+  [ "$out" = "quit=1" ] && ok "helper refuses extra path components" || bad "helper extra components" "$out"
+  # no URL globbing through the api command
+  check "api rejects curl glob characters" bash -c "! '$TOOL' --profile t-$B api '/repos/x/{a,b}'"
+  # no plain-http API endpoint except localhost
+  check "rejects non-https API URL" bash -c "! ABOS_GH_API_URL=http://example.com '$TOOL' --profile t-$B token --min-ttl 0 >/dev/null"
+  printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | T git-credential erase
+  [ ! -s "$ABOS_HOME/github-app/t-$B/token-index" ] && ok "erase drops cached tokens" || bad "erase"
+
+  # git-setup isolates the repo from global credential helpers (e.g. a human's token)
+  git init -q "$WORK/repo-$B"
+  T git-setup "$WORK/repo-$B" 2>/dev/null
+  out="$(cd "$WORK/repo-$B" && printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' \
+        | GIT_CONFIG_GLOBAL="$HERE/fixtures/global-with-other-helper.gitconfig" GIT_TERMINAL_PROMPT=0 git credential fill 2>&1)"
+  printf '%s' "$out" | grep -q '^password=ghs_mock' && ok "repo uses App helper, global helper bypassed" || bad "helper isolation" "$out"
+  printf '%s' "$out" | grep -q 'HUMAN-TOKEN' && bad "global human helper was consulted" || ok "human credential never returned"
+  # an askpass program (e.g. an IDE's) must not fill in when the App helper refuses
+  printf '#!/bin/sh\necho ASKPASS-HUMAN-SECRET\n' > "$WORK/askpass.sh"; chmod +x "$WORK/askpass.sh"
+  out="$(cd "$WORK/repo-$B" && printf 'protocol=https\nhost=github.com\npath=someone-else/repo.git\n\n' \
+        | GIT_ASKPASS="$WORK/askpass.sh" SSH_ASKPASS="$WORK/askpass.sh" GIT_CONFIG_GLOBAL="$HERE/fixtures/global-with-other-helper.gitconfig" GIT_TERMINAL_PROMPT=0 git credential fill 2>&1)"
+  printf '%s' "$out" | grep -qE 'ASKPASS-HUMAN|HUMAN-TOKEN' && bad "askpass/human fallback reached" "$out" || ok "no askpass or human fallback for out-of-scope owner"
+  check "commit identity is the bot" bash -c "[ \"\$(git -C '$WORK/repo-$B' config user.email)\" = '9999+test-agent-app[bot]@users.noreply.github.com' ]"
+
+  # validate
+  printf '{"metadata":"read","contents":"write","issues":"write","pull_requests":"write"}' > "$ABOS_HOME/github-app/t-$B/required-permissions.json"
+  T set REQUIRED_REPOS repo-one,repo-two
+  T validate > "$WORK/val.out" 2>&1 && ok "validate passes with sufficient permissions" || bad "validate pass" "$(cat "$WORK/val.out")"
+  printf '{"metadata":"read","workflows":"write"}' > "$WORK/req2.json"
+  T validate --required "$WORK/req2.json" > "$WORK/val2.out" 2>&1 && bad "validate should fail on missing permission" || ok "validate fails on missing permission"
+  grep -q 'WARN  permission contents granted but not required' "$WORK/val2.out" && ok "validate warns on excess permission" || bad "excess warning"
+  T set REQUIRED_REPOS repo-one,repo-missing
+  T validate > "$WORK/val3.out" 2>&1 && bad "validate should fail on missing repo" || ok "validate fails on missing repo"
+
+  # tty guard, revoke, forget
+  check "token refuses a terminal" bash -c "python3 -I -c 'import os,subprocess,sys; m,s=os.openpty(); r=subprocess.run(sys.argv[1:],stdout=s,stderr=subprocess.PIPE); sys.stdout.write(r.stderr.decode())' '$TOOL' --profile t-$B token | grep -q refusing"
+  tokv="$(T token)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tokv" "$ABOS_GH_API_URL/installation/repositories")"
+  T revoke 2>/dev/null
+  code2="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tokv" "$ABOS_GH_API_URL/installation/repositories")"
+  [ "$code" = 200 ] && [ "$code2" = 401 ] && ok "revoke invalidates the token server-side" || bad "revoke" "before=$code after=$code2"
+  [ ! -s "$ABOS_HOME/github-app/t-$B/token-index" ] && ok "revoke clears the cache index" || bad "revoke index"
+  # forget must delete the key even when the API is unreachable
+  T token >/dev/null
+  ABOS_GH_API_URL=http://127.0.0.1:1 "$TOOL" --profile "t-$B" forget 2>/dev/null
+  check "forget removes private key even offline" bash -c "'$TOOL' --profile t-$B status | grep -q 'private key:    MISSING'"
+  unset -f T
+done
+
+# ---------------------------------------------------------------- watcher
+echo "watcher"
+export ABOS_HOME="$WORK/home-watch"
+WATCH="$HERE/../bin/abos-watch"
+W() { ABOS_GH_PROFILE=t-watch "$WATCH" "$@"; }
+"$TOOL" --profile t-watch import-key "$WORK/key.pem" --app-id 123456 --owner example-owner --backend file >/dev/null 2>&1
+"$TOOL" --profile t-watch set REQUIRED_REPOS repo-one,repo-two
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+fixture() { curl -s -o /dev/null -X POST --data-binary "$3" "$ABOS_GH_API_URL/_fixture/$1/$2"; }
+comment() { # repo id author body
+  fixture comment "$1" "{\"id\":$2,\"updated_at\":\"$(now)\",\"user\":{\"login\":\"$3\"},\"body\":\"$4\",\"html_url\":\"u\",\"issue_url\":\"https://x/repos/example-owner/$1/issues/7\"}"
+}
+W --reset 1 >/dev/null
+out="$(W)"; [ "$out" = "${out#NO_NEW_ACTIVITY}" ] && bad "watch: empty start" "$out" || ok "watch: nothing new on empty start"
+sleep 1; comment repo-one 1 alice "hello there"
+out="$(W)"; printf '%s' "$out" | grep -q 'NEW_ACTIVITY count=1' && printf '%s' "$out" | grep -q 'hello there' && ok "watch: reports a new comment" || bad "watch: new comment" "$out"
+out="$(W)"; printf '%s' "$out" | grep -q '^NO_NEW_ACTIVITY' && ok "watch: same comment not reported twice" || bad "watch: dedupe" "$out"
+sleep 1; comment repo-two 2 'test-agent-app[bot]' "my own post"
+out="$(W)"; printf '%s' "$out" | grep -q '^NO_NEW_ACTIVITY' && ok "watch: own posts ignored" || bad "watch: self filter" "$out"
+sleep 1; fixture issue repo-one "{\"number\":7,\"title\":\"old issue\",\"state\":\"open\",\"created_at\":\"2020-01-01T00:00:00Z\",\"closed_at\":null,\"updated_at\":\"$(now)\",\"user\":{\"login\":\"alice\"},\"html_url\":\"u\"}"
+out="$(W)"; printf '%s' "$out" | grep -q '^NO_NEW_ACTIVITY' && ok "watch: issue bump without new comment is not noise" || bad "watch: issue noise" "$out"
+sleep 1; fixture issue repo-two "{\"number\":8,\"title\":\"brand new\",\"state\":\"open\",\"created_at\":\"$(now)\",\"closed_at\":null,\"updated_at\":\"$(now)\",\"user\":{\"login\":\"bob\"},\"html_url\":\"u\"}"
+out="$(W --peek)"; printf '%s' "$out" | grep -q '\[issue-new\] repo-two#8' && ok "watch: new issue reported" || bad "watch: new issue" "$out"
+out="$(W --peek)"; printf '%s' "$out" | grep -q 'repo-two#8' && ok "watch: peek does not advance cursor" || bad "watch: peek" "$out"
+W >/dev/null
+sleep 1; comment repo-one 3 alice "survives failure"; echo repo-two > "$WORK/fail-repo"
+W >/dev/null 2>&1 && bad "watch: should fail when a repo read fails" || ok "watch: exits non-zero when a read fails"
+rm -f "$WORK/fail-repo"
+out="$(W)"; printf '%s' "$out" | grep -q 'survives failure' && ok "watch: cursor held, nothing lost after failure" || bad "watch: lost event after failure" "$out"
+
+# items beyond the output cap are held, not dropped
+W >/dev/null; sleep 1; comment repo-one 10 carol "overflow-one"; sleep 1; comment repo-one 11 carol "overflow-two"
+out="$(ABOS_WATCH_MAX=1 W)"; printf '%s' "$out" | grep -q 'overflow-one' && printf '%s' "$out" | grep -q 'held for the next run' && ok "watch: cap holds extra items" || bad "watch: cap" "$out"
+out="$(W)"; printf '%s' "$out" | grep -q 'overflow-two' && ! printf '%s' "$out" | grep -q 'overflow-one' && ok "watch: held item delivered next run, once" || bad "watch: held item" "$out"
+# a full page does not lose the remainder
+sleep 1; for n in 20 21 22; do comment repo-two $n dave "page-item-$n"; sleep 1; done
+all=""; for run in 1 2 3 4 5; do o="$(ABOS_WATCH_PAGE=2 W 2>&1)"; all="$all
+$o"; case "$o" in NO_NEW_ACTIVITY*) break ;; esac; done
+c=0; for n in 20 21 22; do printf '%s' "$all" | grep -q "page-item-$n" && c=$((c+1)); done
+[ $c -eq 3 ] && ok "watch: pagination beyond one page loses nothing" || bad "watch: pagination" "$all"
+dup=$(printf '%s\n' "$all" | grep -c 'page-item-20' || true)
+[ "$dup" -eq 1 ] && ok "watch: no duplicates across paged runs" || bad "watch: paged duplicates" "$all"
+unset -f W
+
+# the doorbell has no default repository or branch: without both it stops before writing or calling anything
+DB="$HERE/../bin/abos-doorbell"; DH="$WORK/doorbell-home"; mkdir -p "$DH"; printf '#!/bin/sh\necho "$@" >> "%s/broker.log"\n' "$DH" > "$DH/broker"; chmod +x "$DH/broker"
+for env in "" "ABOS_DOORBELL_REPO=example-repo" "ABOS_DOORBELL_BRANCH=example/doorbell"; do
+  out="$(env -u ABOS_DOORBELL_REPO -u ABOS_DOORBELL_BRANCH $env ABOS_HOME="$DH/home" ABOS_GH_BROKER="$DH/broker" bash "$DB" EX-ABC-001 https://github.com/example/repo/issues/1 2>&1)"; rc=$?
+  [ $rc -eq 2 ] && printf '%s' "$out" | grep -q "no default repository or branch" && [ ! -e "$DH/home" ] && [ ! -e "$DH/broker.log" ] && ok "doorbell: refuses without repo and branch (${env:-neither}), writes nothing" || bad "doorbell: no default (${env:-neither})" "rc=$rc $out"
+done
+
+echo
+echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ]

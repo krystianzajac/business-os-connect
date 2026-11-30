@@ -1,0 +1,246 @@
+{
+  "schema_version": "0.1",
+  "status": "PROPOSED",
+  "entries": [
+    {
+      "id": "audio.tts.elevenlabs",
+      "provider": "ElevenLabs",
+      "capability": "Voiceover and narration",
+      "source": "https://elevenlabs.io/docs/overview/intro",
+      "status": "DOCUMENTED",
+      "source_checked": "2026-11-28",
+      "notes": "API TTS; evaluate pronunciation, consent, commercial rights and cost per accepted minute.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "video.avatar.synthesia",
+      "provider": "Synthesia",
+      "capability": "Scripted training and presenter videos",
+      "source": "https://developers.synthesia.io/docs/introduction",
+      "status": "DOCUMENTED",
+      "source_checked": "2026-11-28",
+      "notes": "Video API; asynchronous rendering, plan-specific availability; evaluate accuracy, brand control and rights.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "video.avatar.heygen",
+      "provider": "HeyGen",
+      "capability": "Avatar video, dubbing and localisation",
+      "source": "https://www.heygen.com/blog/heygen-api-guide",
+      "status": "DOCUMENTED",
+      "source_checked": "2026-11-28",
+      "notes": "Video generation and translation APIs; evaluate consent, translation accuracy, review and credits.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "engineering.github",
+      "provider": "GitHub",
+      "capability": "Source control and agent collaboration",
+      "source": "https://docs.github.com/en/rest/apps/installations",
+      "status": "DOCUMENTED",
+      "source_checked": "2026-11-28",
+      "notes": "App installation API; exact runtime scope and integration qualification separate.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "image.generation.openai",
+      "provider": "OpenAI image generation",
+      "capability": "Marketing graphics and illustrations",
+      "source": "https://openai.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess image API, output rights and brand fidelity.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "image.design.canva",
+      "provider": "Canva",
+      "capability": "Design templates and marketing assets",
+      "source": "https://www.canva.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess available automation interfaces and template rights.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "video.edit.descript",
+      "provider": "Descript",
+      "capability": "Audio and video editing",
+      "source": "https://www.descript.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess supported automation and editing workflow.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "audio.transcribe.deepgram",
+      "provider": "Deepgram",
+      "capability": "Speech transcription",
+      "source": "https://deepgram.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess accuracy, retention, language coverage and latency.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "research.search.tavily",
+      "provider": "Tavily",
+      "capability": "Search and research retrieval",
+      "source": "https://www.tavily.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess source provenance, freshness and injection risk.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "crm.hubspot",
+      "provider": "HubSpot",
+      "capability": "CRM and customer lifecycle",
+      "source": "https://www.hubspot.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess scoped APIs, suppression and contact authority.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "work.atlassian",
+      "provider": "Atlassian Jira and Confluence",
+      "capability": "Work tracking and business knowledge",
+      "source": "https://www.atlassian.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess record-level access, provenance and write scope.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "work.google",
+      "provider": "Google Workspace",
+      "capability": "Documents, spreadsheets, email and calendar",
+      "source": "https://workspace.google.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess actual connector scopes, account separation and consent.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "finance.xero",
+      "provider": "Xero",
+      "capability": "Accounting and financial records",
+      "source": "https://www.xero.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess read-only reporting and separate financial approval gates.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "automation.n8n",
+      "provider": "n8n",
+      "capability": "Workflow orchestration",
+      "source": "https://n8n.io/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess scoped credentials, retries, idempotency and costs.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    },
+    {
+      "id": "analytics.posthog",
+      "provider": "PostHog",
+      "capability": "Product analytics and experiments",
+      "source": "https://posthog.com/",
+      "status": "DISCOVERED",
+      "source_checked": null,
+      "notes": "Assess data minimisation, consent, retention and metric lineage.",
+      "qualification": {
+        "integration": "UNTESTED",
+        "business_adoption": "NOT_AUTHORISED",
+        "cost": "UNKNOWN",
+        "privacy": "UNASSESSED",
+        "licensing": "UNASSESSED"
+      }
+    }
+  ]
+}

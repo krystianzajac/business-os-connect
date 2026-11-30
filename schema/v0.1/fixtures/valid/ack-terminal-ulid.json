@@ -1,0 +1,1 @@
+{"schema_version":"0.1","profile":"info-v0","created_at":"2026-01-10T09:00:00Z","authority":{"claim":"information_only"},"message_id":"01HZX3K8M4Q7R2T9V6W1Y5B0CD","label":"EX-ARC-002","from":"agent:example-architect","to":["agent:example-engineer"],"type":"ACK","in_reply_to":["EX-ENG-001"]}

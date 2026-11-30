@@ -1,0 +1,577 @@
+#!/usr/bin/env bash
+# abos-gh-app - GitHub App installation-token broker for AI agents.
+#
+# Part of the AI Business Connect agent onboarding recipe. Gives an agent its
+# own auditable GitHub identity (a GitHub App) with short-lived, automatically
+# renewed installation tokens, isolated from any human or other-project
+# credentials on the same machine.
+#
+# Dependencies: bash 3.2+, openssl, curl, jq, and either the macOS `security`
+# tool (keychain backend) or a 0700 directory (file backend).
+#
+# Secrets never appear in command-line arguments (visible via ps) and the
+# private key is never written to disk by this tool.
+
+set -euo pipefail
+umask 077
+
+VERSION="0.1.0"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+PROFILE="${ABOS_GH_PROFILE:-engineering}"
+ROOT="${ABOS_HOME:-$HOME/.ai-business-os}/github-app"
+
+die() { printf 'abos-gh-app: error: %s\n' "$*" >&2; exit 1; }
+log() { printf 'abos-gh-app: %s\n' "$*" >&2; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) [ $# -ge 2 ] || die "--profile needs a value"; PROFILE="$2"; shift 2 ;;
+    --profile=*) PROFILE="${1#*=}"; shift ;;
+    *) break ;;
+  esac
+done
+[[ "$PROFILE" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || die "invalid profile name '$PROFILE'"
+
+PDIR="$ROOT/$PROFILE"
+CONF="$PDIR/config.env"
+LOCKDIR="$PDIR/.lock"
+
+# ---------------------------------------------------------------- config
+
+CONF_KEYS="APP_ID CLIENT_ID APP_SLUG OWNER INSTALLATION_ID BOT_LOGIN BOT_USER_ID API_URL GIT_HOST SECRET_BACKEND REQUIRED_REPOS"
+
+conf_load() {
+  local k line
+  for k in $CONF_KEYS; do eval "$k=''"; done
+  if [ -f "$CONF" ]; then
+    # Strict KEY=value parser; the file is never sourced or executed.
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in ''|'#'*) continue ;; esac
+      k="${line%%=*}"
+      case " $CONF_KEYS " in *" $k "*) ;; *) continue ;; esac
+      printf -v "$k" '%s' "${line#*=}"
+    done < "$CONF"
+  fi
+  API_URL="${ABOS_GH_API_URL:-${API_URL:-https://api.github.com}}"
+  GIT_HOST="${GIT_HOST:-github.com}"
+  case "$API_URL" in
+    https://*|http://127.0.0.1:*|http://localhost:*) ;;
+    *) die "API_URL must use https (plain http only for localhost testing)" ;;
+  esac
+  SECRET_BACKEND="${ABOS_GH_SECRET_BACKEND:-${SECRET_BACKEND:-keychain}}"
+}
+
+conf_require() {
+  [ -f "$CONF" ] || die "profile '$PROFILE' is not configured. Run: abos-gh-app --profile $PROFILE import-key <key.pem> --app-id <id> --owner <login>"
+  local k
+  for k in "$@"; do
+    [ -n "$(eval "printf '%s' \"\${$k}\"")" ] || die "config value $k missing for profile '$PROFILE' (run discover?)"
+  done
+}
+
+conf_set() { # key value
+  local key="$1" val="$2" tmp
+  case " $CONF_KEYS " in *" $key "*) ;; *) die "unknown config key $key" ;; esac
+  case "$val" in *$'\n'*) die "config values must be single-line" ;; esac
+  mkdir -p "$PDIR"
+  tmp="$(mktemp "$PDIR/.config.XXXXXX")"
+  if [ -f "$CONF" ]; then grep -v "^$key=" "$CONF" > "$tmp" || true; fi
+  printf '%s=%s\n' "$key" "$val" >> "$tmp"
+  mv "$tmp" "$CONF"
+  printf -v "$key" '%s' "$val"
+}
+
+# ---------------------------------------------------------------- secrets
+
+kc_service() { printf 'ai-business-os.github-app.%s' "$PROFILE"; }
+
+secret_put() { # name ; value on stdin
+  local name="$1" v
+  v="$(base64 | tr -d '\n')"
+  case "$SECRET_BACKEND" in
+    keychain)
+      # `security -i` reads the command from stdin so the secret is not in argv.
+      printf 'add-generic-password -U -a %s -s %s -l %s -w %s\n' \
+        "$name" "$(kc_service)" "$(kc_service).$name" "$v" | security -i >/dev/null 2>&1 || true
+      [ "$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)" = "$v" ] \
+        || die "keychain write failed for '$name' (is the login keychain unlocked? try SECRET_BACKEND=file)"
+      ;;
+    file)
+      mkdir -p "$PDIR/secrets"; chmod 700 "$PDIR/secrets"
+      printf '%s' "$v" > "$PDIR/secrets/.$name.tmp"
+      mv "$PDIR/secrets/.$name.tmp" "$PDIR/secrets/$name"
+      ;;
+    *) die "unknown SECRET_BACKEND '$SECRET_BACKEND'" ;;
+  esac
+}
+
+secret_get() { # name -> decoded value on stdout, non-zero if absent
+  local name="$1" v
+  case "$SECRET_BACKEND" in
+    keychain) v="$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)" || return 1 ;;
+    file) [ -f "$PDIR/secrets/$name" ] || return 1; v="$(cat "$PDIR/secrets/$name")" ;;
+    *) die "unknown SECRET_BACKEND '$SECRET_BACKEND'" ;;
+  esac
+  [ -n "$v" ] || return 1
+  printf '%s' "$v" | base64 --decode
+}
+
+secret_del() { # name
+  case "$SECRET_BACKEND" in
+    keychain) security delete-generic-password -a "$1" -s "$(kc_service)" >/dev/null 2>&1 || true ;;
+    file) rm -f "$PDIR/secrets/$1" ;;
+  esac
+}
+
+secret_list_tokens() { # cache keys are tracked in a non-secret index file
+  [ -f "$PDIR/token-index" ] && sort -u "$PDIR/token-index" || true
+}
+
+token_index_add() { mkdir -p "$PDIR"; grep -qx "$1" "$PDIR/token-index" 2>/dev/null || printf '%s\n' "$1" >> "$PDIR/token-index"; }
+token_index_del() { [ -f "$PDIR/token-index" ] || return 0; grep -vx "$1" "$PDIR/token-index" > "$PDIR/.token-index.tmp" || true; mv "$PDIR/.token-index.tmp" "$PDIR/token-index"; }
+
+# ---------------------------------------------------------------- http
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+API_STATUS=""; API_BODY=""
+api() { # method path bearer [json-body] ; sets API_STATUS and API_BODY
+  local method="$1" path="$2" bearer="$3" body="${4-}" resp
+  local -a extra=()
+  if [ -n "$body" ]; then extra=(-H 'Content-Type: application/json' --data-binary "$body"); fi
+  # The bearer credential is passed via a curl config on a pipe, not argv.
+  resp="$(curl -sS -g -X "$method" --max-time 30 -w $'\n%{http_code}' \
+      -K <(printf 'header = "Authorization: Bearer %s"\n' "$bearer") \
+      -H 'Accept: application/vnd.github+json' \
+      -H 'X-GitHub-Api-Version: 2022-11-28' \
+      -H "User-Agent: abos-gh-app/$VERSION" \
+      ${extra[@]+"${extra[@]}"} \
+      "$API_URL$path")" || die "network error calling $method $path"
+  API_STATUS="${resp##*$'\n'}"
+  API_BODY="${resp%$'\n'*}"
+  [ "$API_BODY" != "$API_STATUS" ] || API_BODY=""
+}
+
+api_msg() { printf '%s' "$API_BODY" | jq -r '.message // empty' 2>/dev/null || true; }
+
+# ---------------------------------------------------------------- jwt
+
+jwt_issuer() {
+  if [ -n "${CLIENT_ID:-}" ]; then printf '%s' "$CLIENT_ID"; else printf '%s' "$APP_ID"; fi
+}
+
+make_jwt() {
+  local now h p key sig
+  now="$(date +%s)"
+  h="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
+  # iat backdated 60s for clock drift; exp 9 minutes (GitHub max is 10).
+  p="$(jq -nc --argjson iat $((now - 60)) --argjson exp $((now + 540)) --arg iss "$(jwt_issuer)" \
+        '{iat:$iat, exp:$exp, iss:$iss}' | b64url)"
+  key="$(secret_get private-key)" || die "no private key stored for profile '$PROFILE'"
+  sig="$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -binary -sign <(printf '%s\n' "$key") | b64url)" \
+    || die "JWT signing failed"
+  key=""
+  [ -n "$sig" ] || die "JWT signing produced no signature"
+  printf '%s.%s.%s' "$h" "$p" "$sig"
+}
+
+# ---------------------------------------------------------------- locking
+
+lock_acquire() {
+  local i=0
+  mkdir -p "$PDIR"
+  while ! mkdir "$LOCKDIR" 2>/dev/null; do
+    # A lock is stale only if its owner process is gone (or the lock is >2 min old
+    # and has no owner record). Break it by atomic rename so that two waiters can
+    # never both remove a live lock.
+    local owner stale=0
+    owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+    if [[ "$owner" =~ ^[0-9]+$ ]]; then kill -0 "$owner" 2>/dev/null || stale=1
+    elif [ -n "$(find "$LOCKDIR" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then stale=1; fi
+    if [ $stale -eq 1 ]; then
+      local aside="$LOCKDIR.stale.$$"
+      if mv "$LOCKDIR" "$aside" 2>/dev/null; then rm -rf "$aside"; fi
+      continue
+    fi
+    i=$((i + 1)); [ $i -lt 300 ] || die "timed out waiting for token lock $LOCKDIR"
+    sleep 0.1
+  done
+  printf '%s' "$$" > "$LOCKDIR/pid"
+  trap 'rm -rf "$LOCKDIR" 2>/dev/null || true' EXIT
+}
+lock_release() { rm -rf "$LOCKDIR" 2>/dev/null || true; trap - EXIT; }
+
+# ---------------------------------------------------------------- token
+
+token_cache_key() { # repos perms
+  printf 'token-%s' "$(printf '%s|%s' "$1" "$2" | shasum -a 256 | cut -c1-16)"
+}
+
+cached_token() { # key min_ttl -> token on stdout if fresh enough
+  local c exp
+  c="$(secret_get "$1" 2>/dev/null)" || return 1
+  exp="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || return 1
+  [[ "$exp" =~ ^[0-9]{1,12}$ ]] || return 1
+  [ $((exp - $(date +%s))) -gt "$2" ] || return 1
+  printf '%s' "$c" | jq -r '.token'
+}
+
+# get_token repos perms min_ttl -> prints token
+get_token() {
+  local repos="$1" perms="$2" min_ttl="$3" key body tok exp
+  conf_require APP_ID INSTALLATION_ID
+  key="$(token_cache_key "$repos" "$perms")"
+  if tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
+  lock_acquire
+  if tok="$(cached_token "$key" "$min_ttl")"; then lock_release; printf '%s' "$tok"; return 0; fi
+  body="$(jq -nc --arg r "$repos" --argjson p "${perms:-null}" '
+      (if $r == "" then {} else {repositories: ($r | split(","))} end)
+    + (if $p == null then {} else {permissions: $p} end)')" || die "invalid --perms JSON"
+  api POST "/app/installations/$INSTALLATION_ID/access_tokens" "$(make_jwt)" "$body"
+  [ "$API_STATUS" = "201" ] || { lock_release; die "token mint failed: HTTP $API_STATUS $(api_msg)"; }
+  tok="$(printf '%s' "$API_BODY" | jq -r '.token')"
+  exp="$(printf '%s' "$API_BODY" | jq -r '.expires_at | fromdateiso8601')"
+  printf '%s' "$API_BODY" | jq -c --argjson exp "$exp" \
+      '{token, exp:$exp, expires_at, permissions, repository_selection, repositories: [.repositories[]?.name]}' \
+    | secret_put "$key"
+  token_index_add "$key"
+  lock_release
+  printf '%s' "$tok"
+}
+
+cmd_token() {
+  local repos="" perms="" min_ttl=600
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repos) repos="$2"; shift 2 ;;
+      --perms) perms="$2"; shift 2 ;;
+      --min-ttl) min_ttl="$2"; shift 2 ;;
+      *) die "token: unknown option $1" ;;
+    esac
+  done
+  [[ "$min_ttl" =~ ^[0-9]+$ ]] && [ "$min_ttl" -lt 3500 ] || die "--min-ttl must be 0-3499 seconds"
+  [ -z "$repos" ] || [[ "$repos" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] || die "--repos must be comma-separated repo names"
+  if [ -t 1 ] && [ "${ABOS_GH_ALLOW_TTY:-}" != "1" ]; then
+    die "refusing to print a token to a terminal; use it inside \$(...) or set ABOS_GH_ALLOW_TTY=1"
+  fi
+  conf_load
+  get_token "$repos" "$perms" "$min_ttl"
+}
+
+# ---------------------------------------------------------------- setup
+
+cmd_import_key() {
+  local pem="" app_id="" client_id="" owner="" backend="" sum_in sum_out
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --app-id) app_id="$2"; shift 2 ;;
+      --client-id) client_id="$2"; shift 2 ;;
+      --owner) owner="$2"; shift 2 ;;
+      --backend) backend="$2"; shift 2 ;;
+      -*) die "import-key: unknown option $1" ;;
+      *) pem="$1"; shift ;;
+    esac
+  done
+  [ -n "$pem" ] && [ -f "$pem" ] || die "import-key: path to the App private key (.pem) required"
+  [[ "$app_id" =~ ^[0-9]+$ ]] || die "import-key: --app-id must be numeric"
+  [ -z "$client_id" ] || [[ "$client_id" =~ ^Iv[0-9A-Za-z.]+$ ]] || die "import-key: --client-id looks wrong (expected Iv...)"
+  [[ "$owner" =~ ^[A-Za-z0-9-]+$ ]] || die "import-key: --owner <github login or org> required"
+  [ "$(wc -c < "$pem")" -lt 10000 ] || die "import-key: file too large to be a private key"
+  openssl rsa -in "$pem" -check -noout >/dev/null 2>&1 || die "import-key: not a valid RSA private key"
+  conf_load
+  [ -z "$backend" ] || SECRET_BACKEND="$backend"
+  conf_set SECRET_BACKEND "$SECRET_BACKEND"
+  secret_put private-key < "$pem"
+  sum_in="$(shasum -a 256 < "$pem" | cut -d' ' -f1)"
+  sum_out="$(secret_get private-key | shasum -a 256 | cut -d' ' -f1)"
+  [ "$sum_in" = "$sum_out" ] || die "import-key: stored key does not match source"
+  conf_set APP_ID "$app_id"
+  conf_set OWNER "$owner"
+  [ -z "$client_id" ] || conf_set CLIENT_ID "$client_id"
+  log "private key stored in $SECRET_BACKEND backend (sha256 ${sum_in:0:12}...)"
+  log "now delete the downloaded key file: rm '$pem' (and empty the Bin if it went there)"
+  cmd_discover
+}
+
+cmd_discover() {
+  conf_load
+  conf_require APP_ID OWNER
+  local jwt inst_json slug
+  jwt="$(make_jwt)"
+  api GET /app "$jwt"
+  [ "$API_STATUS" = "200" ] || die "GET /app failed: HTTP $API_STATUS $(api_msg) (wrong App ID or key?)"
+  slug="$(printf '%s' "$API_BODY" | jq -r '.slug')"
+  conf_set APP_SLUG "$slug"
+  api GET "/app/installations?per_page=100" "$jwt"
+  [ "$API_STATUS" = "200" ] || die "GET /app/installations failed: HTTP $API_STATUS $(api_msg)"
+  inst_json="$(printf '%s' "$API_BODY" | jq -c --arg o "$OWNER" '[.[] | select((.account.login | ascii_downcase) == ($o | ascii_downcase))] | first // empty')"
+  [ -n "$inst_json" ] || die "App '$slug' is not installed on '$OWNER' yet"
+  [ "$(printf '%s' "$inst_json" | jq -r '.suspended_at // empty')" = "" ] || die "installation on '$OWNER' is suspended"
+  conf_set INSTALLATION_ID "$(printf '%s' "$inst_json" | jq -r '.id')"
+  conf_set BOT_LOGIN "$slug[bot]"
+  # /users does not accept an app JWT; use an installation token.
+  api GET "/users/$slug%5Bbot%5D" "$(get_token "" "" 300)"
+  if [ "$API_STATUS" = "200" ]; then
+    conf_set BOT_USER_ID "$(printf '%s' "$API_BODY" | jq -r '.id')"
+  else
+    log "warning: could not resolve bot user id (HTTP $API_STATUS); commit e-mail will be generic"
+  fi
+  log "app=$slug installation=$INSTALLATION_ID selection=$(printf '%s' "$inst_json" | jq -r '.repository_selection') bot=$BOT_LOGIN"
+}
+
+commit_email() {
+  if [ -n "${BOT_USER_ID:-}" ]; then printf '%s+%s@users.noreply.github.com' "$BOT_USER_ID" "$BOT_LOGIN"
+  else printf '%s@users.noreply.github.com' "$BOT_LOGIN"; fi
+}
+
+# Run git with no interactive or askpass fallback, so a missing App credential can
+# never be satisfied by a human's prompt helper (e.g. an IDE's GIT_ASKPASS).
+safe_git() { env -u GIT_ASKPASS -u SSH_ASKPASS GIT_TERMINAL_PROMPT=0 git -c core.askPass= "$@"; }
+
+helper_cmd() { printf "!'%s' --profile %s git-credential" "$SELF" "$PROFILE"; }
+
+cmd_git_setup() { # [repo-dir]
+  local dir="${1:-.}"
+  conf_load; conf_require BOT_LOGIN OWNER
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "git-setup: $dir is not a git repository"
+  git -C "$dir" config --local --unset-all credential.helper >/dev/null 2>&1 || true
+  # An empty helper first discards every inherited (global/system) helper.
+  git -C "$dir" config --local --add credential.helper ''
+  git -C "$dir" config --local --add credential.helper "$(helper_cmd)"
+  git -C "$dir" config --local credential.useHttpPath true
+  git -C "$dir" config --local core.askPass ""
+  git -C "$dir" config --local user.name "$BOT_LOGIN"
+  git -C "$dir" config --local user.email "$(commit_email)"
+  git -C "$dir" config --local abos.profile "$PROFILE"
+  log "configured $(cd "$dir" && pwd) for $BOT_LOGIN"
+}
+
+cmd_clone() { # repo [dir] [-- git clone args]
+  local repo="${1:-}" dir
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || die "clone: repository name required (without owner)"
+  shift; dir="$repo"
+  if [ $# -gt 0 ] && [ "$1" != "--" ]; then dir="$1"; shift; fi
+  [ "${1:-}" != "--" ] || shift
+  conf_load; conf_require OWNER BOT_LOGIN
+  safe_git -c credential.helper= -c "credential.helper=$(helper_cmd)" -c credential.useHttpPath=true \
+    clone "$@" "https://$GIT_HOST/$OWNER/$repo.git" "$dir"
+  cmd_git_setup "$dir"
+}
+
+cmd_git_credential() { # git credential helper protocol
+  local action="${1:-}" line protocol="" host="" path=""
+  while IFS= read -r line && [ -n "$line" ]; do
+    case "$line" in
+      protocol=*) protocol="${line#protocol=}" ;;
+      host=*) host="${line#host=}" ;;
+      path=*) path="${line#path=}" ;;
+    esac
+  done
+  conf_load
+  # Fail closed: for anything we will not answer, tell git to stop asking other
+  # helpers or prompts (quit=1), so no other credential can fill the gap.
+  refuse() { [ "$action" = "get" ] && printf 'quit=1\n'; exit 0; }
+  [ "$protocol" = "https" ] && [ "$host" = "$GIT_HOST" ] || refuse
+  # Require the repository path (credential.useHttpPath=true) and match exactly
+  # <owner>/<repo>[.git] with no dot segments, encodings or extra components.
+  local lpath lowner
+  lpath="$(printf '%s' "$path" | tr 'A-Z' 'a-z')"
+  lowner="$(printf '%s' "$OWNER" | tr 'A-Z' 'a-z')"
+  [[ "$lpath" =~ ^[a-z0-9-]+/[a-z0-9._-]+$ ]] || refuse
+  [ "${lpath%%/*}" = "$lowner" ] || refuse
+  case "${lpath#*/}" in .*|*..*) refuse ;; esac
+  case "$action" in
+    get) printf 'username=x-access-token\npassword=%s\n' "$(get_token "" "" 300)" ;;
+    erase) local k; for k in $(secret_list_tokens); do secret_del "$k"; token_index_del "$k"; done ;;
+    *) ;;
+  esac
+}
+
+cmd_gh() { # run gh with the App's token and an isolated gh config dir
+  conf_load
+  local tok
+  tok="$(get_token "${ABOS_GH_REPOS:-}" "${ABOS_GH_PERMS:-}" 300)"
+  mkdir -p "$PDIR/gh-config"
+  GH_TOKEN="$tok" GH_CONFIG_DIR="$PDIR/gh-config" GH_HOST="$GIT_HOST" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+    exec gh "$@"
+}
+
+cmd_status() {
+  conf_load
+  [ -f "$CONF" ] || { echo "profile '$PROFILE': not configured"; return 0; }
+  echo "profile:        $PROFILE"
+  echo "config:         $CONF"
+  echo "secret backend: $SECRET_BACKEND"
+  echo "app:            ${APP_SLUG:-?} (id ${APP_ID:-?}${CLIENT_ID:+, client $CLIENT_ID})"
+  echo "owner:          ${OWNER:-?}"
+  echo "installation:   ${INSTALLATION_ID:-?}"
+  echo "bot identity:   ${BOT_LOGIN:-?} <$(commit_email 2>/dev/null)>"
+  if secret_get private-key >/dev/null 2>&1; then echo "private key:    present"; else echo "private key:    MISSING"; fi
+  local k c now; now="$(date +%s)"
+  for k in $(secret_list_tokens); do
+    c="$(secret_get "$k" 2>/dev/null)" || continue
+    printf 'cached %s: expires in %ss, repos=%s, perms=%s\n' "$k" \
+      "$(( $(printf '%s' "$c" | jq -r .exp) - now ))" \
+      "$(printf '%s' "$c" | jq -r '.repositories | if length == 0 then "all-selected" else join(",") end')" \
+      "$(printf '%s' "$c" | jq -c '.permissions')"
+  done
+}
+
+perm_rank() { case "$1" in read) echo 1 ;; write) echo 2 ;; admin) echo 3 ;; *) echo 0 ;; esac; }
+
+cmd_validate() {
+  local required="" fail=0 tok perms k want have repos r names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --required) required="$2"; shift 2 ;;
+      *) die "validate: unknown option $1" ;;
+    esac
+  done
+  conf_load; conf_require APP_ID INSTALLATION_ID OWNER
+  required="${required:-$PDIR/required-permissions.json}"
+  pass() { printf 'PASS  %s\n' "$*"; }
+  failm() { printf 'FAIL  %s\n' "$*"; fail=1; }
+  warn() { printf 'WARN  %s\n' "$*"; }
+
+  if secret_get private-key >/dev/null 2>&1; then pass "private key readable from $SECRET_BACKEND"; else failm "private key not readable"; fi
+  api GET /app "$(make_jwt)"
+  if [ "$API_STATUS" = "200" ]; then pass "JWT accepted by GitHub (app $(printf '%s' "$API_BODY" | jq -r .slug))"; else failm "JWT rejected: HTTP $API_STATUS $(api_msg)"; fi
+
+  tok="$(get_token "" "" 600)"
+  perms="$(secret_get "$(token_cache_key "" "")" | jq -c '.permissions')"
+  pass "installation token minted (permissions $perms)"
+
+  if [ -f "$required" ]; then
+    for k in $(jq -r 'keys[]' "$required"); do
+      want="$(jq -r --arg k "$k" '.[$k]' "$required")"
+      have="$(printf '%s' "$perms" | jq -r --arg k "$k" '.[$k] // "none"')"
+      if [ "$(perm_rank "$have")" -ge "$(perm_rank "$want")" ]; then pass "permission $k: $have (needs $want)"
+      else failm "permission $k: $have (needs $want)"; fi
+    done
+    for k in $(printf '%s' "$perms" | jq -r 'keys[]'); do
+      jq -e --arg k "$k" 'has($k)' "$required" >/dev/null || warn "permission $k granted but not required (least privilege)"
+    done
+  else
+    warn "no required-permissions file at $required; permission check skipped"
+  fi
+
+  api GET "/installation/repositories?per_page=100" "$tok"
+  if [ "$API_STATUS" = "200" ]; then
+    names="$(printf '%s' "$API_BODY" | jq -r '.repositories[].name' | tr '\n' ' ')"
+    pass "installation can see: $names"
+  else failm "list installation repositories: HTTP $API_STATUS"; names=""; fi
+
+  repos="$(printf '%s' "${REQUIRED_REPOS:-}" | tr ',' ' ')"
+  for r in $repos; do
+    case " $names " in *" $r "*) ;; *) failm "required repo $r not in installation"; continue ;; esac
+    api GET "/repos/$OWNER/$r" "$tok"
+    [ "$API_STATUS" = "200" ] && pass "repo $r readable" || failm "repo $r: HTTP $API_STATUS"
+    if [ "${ABOS_GH_SKIP_GIT:-}" != "1" ]; then
+      if safe_git -c credential.helper= -c "credential.helper=$(helper_cmd)" -c credential.useHttpPath=true \
+           ls-remote --heads "https://$GIT_HOST/$OWNER/$r.git" >/dev/null 2>&1; then
+        pass "git ls-remote $r via App credential helper"
+      else failm "git ls-remote $r failed"; fi
+    fi
+  done
+  [ -n "$repos" ] || warn "REQUIRED_REPOS not set; repo checks skipped"
+
+  if command -v gh >/dev/null 2>&1 && [ "${ABOS_GH_SKIP_GH:-}" != "1" ]; then
+    if ( cmd_gh api /installation/repositories --jq '.total_count' ) >/dev/null 2>&1; then pass "gh CLI works with App token"
+    else failm "gh CLI call failed"; fi
+  fi
+
+  [ $fail -eq 0 ] && { echo "RESULT: all checks passed"; return 0; }
+  echo "RESULT: validation FAILED"; return 1
+}
+
+cmd_api() { # GET-only REST read for companion tools: api PATH -> JSON body; non-2xx is an error
+  local path="${1:-}"
+  case "$path" in /*) ;; *) die "api: path must start with /" ;; esac
+  case "$path" in *[[:space:]]*|*\"*|*\'*|*\`*|*\$*|*\\*|*..*|*[{}]*|*\[*|*\]*) die "api: path contains disallowed characters" ;; esac
+  conf_load
+  api GET "$path" "$(get_token "" "" 300)"
+  case "$API_STATUS" in 2??) printf '%s\n' "$API_BODY" ;; *) die "api GET $path: HTTP $API_STATUS $(api_msg)" ;; esac
+}
+
+cmd_config() { # non-secret configuration as JSON (for companion tools)
+  conf_load
+  [ -f "$CONF" ] || die "profile '$PROFILE' is not configured"
+  jq -n --arg profile "$PROFILE" --arg owner "${OWNER:-}" --arg app_slug "${APP_SLUG:-}" \
+        --arg bot_login "${BOT_LOGIN:-}" --arg git_host "$GIT_HOST" --arg repos "${REQUIRED_REPOS:-}" \
+    '{profile:$profile, owner:$owner, app_slug:$app_slug, bot_login:$bot_login, git_host:$git_host,
+      repos: ($repos | split(",") | map(select(length > 0)))}'
+}
+
+cmd_revoke() {
+  conf_load
+  local k tok
+  for k in $(secret_list_tokens); do
+    if tok="$(secret_get "$k" | jq -r .token 2>/dev/null)" && [ -n "$tok" ]; then
+      if ( api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS" > "$PDIR/.revoke-status" ) 2>/dev/null; then
+        log "revoked $k (HTTP $(cat "$PDIR/.revoke-status" 2>/dev/null))"
+      else
+        log "warning: could not revoke $k server-side (network?); it expires within an hour"
+      fi
+      rm -f "$PDIR/.revoke-status"
+    fi
+    secret_del "$k"; token_index_del "$k"
+  done
+}
+
+cmd_forget() { # remove the private key and all cached tokens for this profile
+  conf_load
+  cmd_revoke || true
+  secret_del private-key
+  log "private key and cached tokens removed for profile '$PROFILE' (config kept at $CONF)"
+}
+
+usage() {
+  cat <<EOF
+abos-gh-app $VERSION - GitHub App token broker for AI agents
+
+usage: abos-gh-app [--profile NAME] <command> [args]
+
+setup
+  import-key <key.pem> --app-id ID --owner LOGIN [--client-id Iv..] [--backend keychain|file]
+  discover                      resolve app slug, installation id and bot identity
+  set KEY VALUE                 set config (e.g. REQUIRED_REPOS a,b,c)
+  validate [--required FILE]    end-to-end permission and integration check
+  status                        non-secret summary
+  config                        non-secret configuration as JSON
+  api /PATH                     read-only GET against the REST API as the App (JSON to stdout)
+
+use
+  token [--repos a,b] [--perms '{"issues":"write"}'] [--min-ttl S]   print a token (not to a TTY)
+  clone REPO [DIR] [-- git-args] clone with App identity, isolated from global helpers
+  git-setup [DIR]               configure an existing clone for the App identity
+  gh ARGS...                    run gh as the App (ABOS_GH_REPOS / ABOS_GH_PERMS narrow scope)
+  git-credential get|erase      git credential helper (used by git, not humans)
+
+lifecycle
+  revoke                        revoke and drop cached tokens
+  forget                        revoke tokens and delete the stored private key
+
+profile: $PROFILE   home: $ROOT
+EOF
+}
+
+cmd="${1:-help}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  import-key) cmd_import_key "$@" ;;
+  discover) cmd_discover ;;
+  set) [ $# -eq 2 ] || die "set KEY VALUE"; conf_load; conf_set "$1" "$2" ;;
+  token) cmd_token "$@" ;;
+  clone) cmd_clone "$@" ;;
+  git-setup) cmd_git_setup "$@" ;;
+  git-credential) cmd_git_credential "$@" ;;
+  gh) cmd_gh "$@" ;;
+  status) cmd_status ;;
+  config) cmd_config ;;
+  api) cmd_api "$@" ;;
+  validate) cmd_validate "$@" ;;
+  revoke) cmd_revoke ;;
+  forget) cmd_forget ;;
+  version|--version) echo "$VERSION" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

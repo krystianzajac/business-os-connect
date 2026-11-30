@@ -1,0 +1,13 @@
+# macOS Finder metadata
+.DS_Store
+
+# Node dependencies (schema/v0.1)
+node_modules/
+
+# Local environment and secrets — never commit credentials
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log

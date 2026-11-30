@@ -1,0 +1,1 @@
+{"schema_version":"0.1","profile":"info-v0","created_at":"2026-01-10T09:00:00Z","authority":{"claim":"information_only"},"message_id":"EX-ENG-015","from":"agent:example-engineer","transport_identity":"trusted-bot","to":["agent:example-architect"],"type":"STATUS"}

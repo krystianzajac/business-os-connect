@@ -1,0 +1,59 @@
+// Agent directory (BC-3): validate a directory, report attribution problems, and derive the
+// trusted-context map used by the envelope validator and the alpha slice.
+//
+//   node tools/directory.mjs check DIRECTORY.json        (exit 1 on schema errors)
+//   node tools/directory.mjs alpha DIRECTORY.json        (prints the alpha --directory JSON)
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import { readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const here = new URL('..', import.meta.url).pathname;
+const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
+const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
+addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
+const schemaCheck = ajv.compile(load('directory.schema.json'));
+
+/** Returns { errors, warnings, shared } without throwing. Shared transports make attribution impossible. */
+export function check(dir) {
+  const errors = []; const warnings = [];
+  if (!dir || typeof dir !== 'object') return { errors: ['/ directory must be an object'], warnings, shared: [] };
+  if (!schemaCheck(dir)) for (const e of schemaCheck.errors) errors.push(`${e.instancePath || '/'} ${e.message}`);
+  const ids = new Set(); const byTransport = new Map();
+  for (const p of dir.principals || []) {
+    if (ids.has(p.id)) errors.push(`duplicate principal ${p.id}`); ids.add(p.id);
+    for (const t of p.transports || []) {
+      const k = `${t.provider}:${t.user_id}`;
+      if (!byTransport.has(k)) byTransport.set(k, { login: t.login, principals: [] });
+      byTransport.get(k).principals.push(p.id);
+    }
+    if (p.status === 'ACTIVE' && !(p.transports || []).length && p.vendor !== 'human') warnings.push(`${p.id} is ACTIVE with no verified transport`);
+  }
+  const shared = [...byTransport.values()].filter((v) => v.principals.length > 1);
+  for (const s of shared) warnings.push(`transport ${s.login} is shared by ${s.principals.join(', ')}: their messages cannot be attributed`);
+  return { errors, warnings, shared };
+}
+
+/**
+ * Trusted-context map for the alpha slice: active or degraded principals and their verified transports. `holders` lists every
+ * account of every entry, whatever its status, so an account two entries hold is recognised as nobody's.
+ */
+export function toAlpha(dir) {
+  const principals = {}; const wake_from = {}; const holders = [];
+  for (const p of dir.principals || []) {
+    for (const t of p.transports || []) holders.push({ principal: p.id, login: t.login, user_id: t.user_id });
+    if (!['ACTIVE', 'DEGRADED'].includes(p.status)) continue;
+    if (p.wake && Object.hasOwn(p.wake, 'from')) wake_from[p.id] = Array.isArray(p.wake.from) ? p.wake.from : []; // present but malformed: nobody
+    principals[p.id] = (p.transports || []).filter((t) => t.provider === 'github').map((t) => ({ login: t.login, user_id: t.user_id, verified_at: t.verified_at }));
+  }
+  return { principals, wake_from, holders };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const [cmd, file] = process.argv.slice(2);
+  const dir = JSON.parse(readFileSync(file, 'utf8'));
+  if (cmd === 'check') { const r = check(dir); console.log(JSON.stringify(r, null, 2)); process.exit(r.errors.length ? 1 : 0); }
+  else if (cmd === 'alpha') { const r = check(dir); if (r.errors.length) { console.error(r.errors.join('\n')); process.exit(1); } console.log(JSON.stringify(toAlpha(dir), null, 2)); }
+  else { console.error('usage: directory.mjs check|alpha FILE'); process.exit(2); }
+}

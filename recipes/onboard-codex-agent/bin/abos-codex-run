@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Wake Codex only when the Business Connect inbox holds verified requests addressed to it. Run on a schedule.
+#   env: ABOS_OWNER (GitHub owner), ABOS_PRINCIPAL (required), ABOS_WORK (default ~/work)
+set -euo pipefail
+OWNER="${ABOS_OWNER:?set ABOS_OWNER}"; ME="${ABOS_PRINCIPAL:?set ABOS_PRINCIPAL, the agent this job wakes}"; WORK="${ABOS_WORK:-$HOME/work}"
+BROKER="${ABOS_GH_BROKER:-$HOME/.ai-business-os/bin/abos-gh-app}"; STATE="$HOME/.ai-business-os/state"; mkdir -p "$STATE"
+LOCK="$STATE/codex-run.lock"; if ! mkdir "$LOCK" 2>/dev/null; then echo "already running"; exit 0; fi; trap 'rmdir "$LOCK"' EXIT
+LAST="$STATE/codex-last-run"; since=$(cat "$LAST" 2>/dev/null || date -u -v-1d +%Y-%m-%dT%H:%M:%SZ)
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+INBOX="${ABOS_INBOX_TOOL:-$HOME/work/business-os-connect/schema/v0.1/tools/inbox-github.sh}"
+set +e; inbox=$(ABOS_INBOX_JSON=1 ABOS_OWNER="$OWNER" bash "$INBOX" "$ME" 14 2>>"$STATE/codex-run.log"); rc=$?; set -e
+if [ $rc -eq 3 ]; then echo "$now inbox source stale or unreadable: not waking blindly"; exit 3; fi
+[ $rc -eq 0 ] || { echo "$now inbox failed (exit $rc)"; exit $rc; }
+hits=$(jq '[.items[] | select(.attribution == "verified")] | length' <<<"$inbox")
+if [ "${hits:-0}" = 0 ]; then echo "$now idle (no verified requests for $ME)"; echo "$now" > "$LAST"; exit 0; fi
+echo "$now $hits verified request(s) waiting for $ME; starting codex"
+cd "$WORK"
+codex exec --sandbox workspace-write "Follow AGENTS.md. Handle connect-schema envelopes addressed to $ME on issues and PRs in $OWNER repositories updated since $since that you have not yet answered." >> "$STATE/codex-run.log" 2>&1
+echo "$now" > "$LAST"

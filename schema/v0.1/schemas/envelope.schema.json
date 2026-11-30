@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/envelope.schema.json",
+  "title": "Agent message envelope, information-only profile info-v0 (candidate)",
+  "description": "Smallest safe envelope: information-only messages between principals. An actionable profile (tenant/environment, idempotency/causation, classification, risk/policy, goal/task constraints) is deliberately NOT defined here, and any authority claim is rejected. The payload is a claim; identity comes from the receiving adapter, never from the payload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile",
+    "message_id",
+    "from",
+    "to",
+    "type",
+    "created_at",
+    "authority"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1"
+    },
+    "profile": {
+      "const": "info-v0"
+    },
+    "message_id": {
+      "$ref": "vocabulary.schema.json#/$defs/messageId"
+    },
+    "label": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Optional human-readable label; not an identifier."
+    },
+    "from": {
+      "$ref": "vocabulary.schema.json#/$defs/principalId"
+    },
+    "to": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "vocabulary.schema.json#/$defs/principalId"
+      }
+    },
+    "cc": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "vocabulary.schema.json#/$defs/principalId"
+      }
+    },
+    "type": {
+      "$ref": "vocabulary.schema.json#/$defs/messageType"
+    },
+    "in_reply_to": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "vocabulary.schema.json#/$defs/messageId"
+      }
+    },
+    "subject_ref": {
+      "type": "string",
+      "format": "uri",
+      "description": "The record this message responds to when it is not another message."
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "due": {
+      "type": "string",
+      "format": "date-time",
+      "description": "One due time for the one expected response."
+    },
+    "expected_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "none",
+            "ack",
+            "decision",
+            "answer",
+            "result"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claim"
+      ],
+      "properties": {
+        "claim": {
+          "const": "information_only"
+        }
+      },
+      "description": "info-v0 cannot carry authority. A references_authority claim is rejected until an actionable profile with trusted context validation exists."
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "ref"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "vocabulary.schema.json#/$defs/evidenceLabel"
+          },
+          "validation_type": {
+            "$ref": "vocabulary.schema.json#/$defs/validationType"
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{7,64}$"
+          }
+        }
+      }
+    },
+    "body_ref": {
+      "type": "string",
+      "format": "uri"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
+              "ACK",
+              "ACCEPT",
+              "REJECT",
+              "RESPONSE",
+              "RESULT",
+              "NEEDS_CLARIFICATION"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "in_reply_to"
+            ]
+          },
+          {
+            "required": [
+              "subject_ref"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ACK"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "expected_response": {
+            "properties": {
+              "kind": {
+                "const": "none"
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "expected_response": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ack",
+                  "decision",
+                  "answer",
+                  "result"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "expected_response"
+        ]
+      },
+      "then": {
+        "required": [
+          "due"
+        ]
+      }
+    }
+  ]
+}

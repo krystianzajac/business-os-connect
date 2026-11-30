@@ -1,0 +1,2 @@
+{ "transport_identity": "example-engineering[bot]",
+  "directory": { "agent:example-engineer": ["example-engineering[bot]"], "agent:example-architect": ["example-architect-user"], "human:example-owner": ["example-owner"] } }

@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+// health-gate --machine LABEL -- COMMAND [ARG ...]
+// Runs in a private temporary working directory on the monitored volume. Use absolute paths for inputs.
+// A descendant that calls setsid leaves the monitored process group and survives a group stop.
+// Exit 75 for a health stop, 1 for gate failure, 127 for a missing command. Otherwise return the command status.
+// Immutable entries can remain. A cleanup warning preserves the command's exit status.
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, constants as fileFlags, fchmodSync, fstatSync, lstatSync, mkdtempSync, openSync, rmdirSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { collect, findings, isMain, trendWindowMs } from './health.mjs';
+
+// An ordinary child and its descendants share this private POSIX process group.
+function group(pid, signal) {
+  try { process.kill(-pid, signal); return true; }
+  catch (err) {
+    if (err.code === 'ESRCH') return false;
+    // A Darwin group being reaped can briefly deny a probe. Keep waiting after KILL.
+    if (signal === 0 && err.code === 'EPERM') return true;
+    throw err;
+  }
+}
+async function stopGroup(pid, graceMs) {
+  if (!group(pid, 'SIGTERM')) return;
+  const end = performance.now() + graceMs;
+  while (performance.now() < end) {
+    await sleep(Math.min(25, end - performance.now()));
+    if (!group(pid, 0)) return;
+  }
+  if (group(pid, 'SIGKILL')) {
+    // Allow time to reap. On Linux a zombie may remain visible until its parent reaps it.
+    const cutoff = performance.now() + 1000;
+    while (group(pid, 0) && performance.now() < cutoff) await sleep(10);
+  }
+}
+
+// Keep recent readings and one older baseline for each measured resource.
+// Inodes can be unreadable for longer than the window while disk reads succeed.
+function remember(history, current) {
+  const cutoff = Date.parse(current.observed_at) - trendWindowMs;
+  let disk, inodes;
+  const recent = [];
+  for (const prior of history) {
+    if (prior.machine !== current.machine || prior.disk_total.value !== current.disk_total.value) continue;
+    if (Date.parse(prior.observed_at) > cutoff) recent.push(prior);
+    else {
+      disk = prior;
+      if (prior.inodes_free?.unit === 'inodes' && Number.isSafeInteger(prior.inodes_free.value)
+          && prior.inodes_free.value >= 0) inodes = prior;
+    }
+  }
+  if (disk) recent.unshift(disk);
+  if (inodes && inodes !== disk) recent.unshift(inodes);
+  recent.push(current);
+  return recent;
+}
+
+// Holding the directory open keeps its inode from being reused before cleanup.
+function removeScratch(dir, fd, report) {
+  if (!dir) return;
+  if (fd === undefined) {
+    report({ level: 'warn', reason: 'Scratch ownership unknown, cleanup incomplete' });
+    return;
+  }
+  try {
+    const owned = fstatSync(fd, { bigint: true });
+    function stillOwned() {
+      const found = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+      if (found?.ino === owned.ino && found.dev === owned.dev) return true;
+      // APFS retains a positive link count on an open, unlinked directory.
+      const relocated = !found && (process.platform === 'darwin'
+        ? lstatSync(`/.vol/${owned.dev}/${owned.ino}`, { throwIfNoEntry: false })
+        : fstatSync(fd, { bigint: true }).nlink > 0n);
+      if (found || relocated) {
+        report({ level: 'warn', reason: 'Scratch directory moved or replaced, cleanup incomplete' });
+      }
+      return false;
+    }
+    if (!stillOwned()) return;
+    // An empty directory needs only rmdir, even when the command made it read-only.
+    try { rmdirSync(dir); return; } catch (err) {
+      if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST') throw err;
+    }
+    const mode = Number(owned.mode & 0o7777n);
+    if ((mode & 0o700) !== 0o700) fchmodSync(fd, mode | 0o700);
+    const helper = fileURLToPath(new URL('./health-cleanup.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [helper], {
+      cwd: dir, stdio: ['ignore', 'ignore', 'ignore', fd], env: { PATH: '/usr/bin:/bin' },
+    });
+    if (result.status !== 0) throw Error('Scratch cleanup incomplete');
+    if (stillOwned()) rmdirSync(dir);
+  } catch {
+    report({ level: 'warn', reason: 'Could not remove scratch directory' });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export async function runGate(argv, {
+  machine, parent = tmpdir(), now = Date.now, read = path => collect(machine, path),
+  intervalMs = 10000, graceMs = 1000, report = f => console.error(JSON.stringify(f)),
+} = {}) {
+  let dir, directoryFd, child, timer, wake, interrupted, result;
+  let history = [];
+  const listeners = new Map();
+  function check() {
+    let list;
+    try {
+      const current = read(dir);
+      list = findings(current, history, now());
+      if (!list.some(f => f.level === 'stop')) history = remember(history, current);
+    } catch { list = [{ level: 'stop', reason: 'Health reading failed' }]; }
+    for (const item of list) report(item);
+    return list.some(f => f.level === 'stop');
+  }
+  try {
+    for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGUSR2', 'SIGALRM', 'SIGABRT', 'SIGXCPU']) {
+      if (!constants.signals[signal]) continue;
+      const handler = () => { interrupted = 128 + constants.signals[signal]; wake?.(); };
+      listeners.set(signal, handler);
+      process.on(signal, handler);
+    }
+    dir = mkdtempSync(join(parent, 'health-gate-'));
+    directoryFd = openSync(dir, fileFlags.O_RDONLY | fileFlags.O_DIRECTORY | fileFlags.O_NOFOLLOW);
+    if (check()) return 75;
+    child = spawn(argv[0], argv.slice(1), {
+      shell: false, cwd: dir, detached: true, stdio: 'inherit',
+      env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir },
+    });
+    child.once('error', err => { result = err.code === 'ENOENT' ? 127 : 126; wake?.(); });
+    child.once('exit', (code, signal) => { result = code ?? (128 + constants.signals[signal]); wake?.(); });
+    while (result === undefined && !interrupted) {
+      await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, intervalMs); });
+      clearTimeout(timer);
+      wake = undefined;
+      if (result === undefined && !interrupted && check()) return 75;
+    }
+    return interrupted || result;
+  } finally {
+    clearTimeout(timer);
+    try {
+      if (child?.pid) await stopGroup(child.pid, graceMs);
+    } finally {
+      try {
+        removeScratch(dir, directoryFd, report);
+      } finally {
+        for (const [signal, handler] of listeners) process.off(signal, handler);
+      }
+    }
+  }
+}
+
+if (isMain(import.meta.url)) {
+  const [flag, machine, separator, ...argv] = process.argv.slice(2);
+  if (flag !== '--machine' || !machine || separator !== '--' || !argv[0]) {
+    console.error('usage: health-gate --machine LABEL -- COMMAND [ARG ...]');
+    process.exitCode = 2;
+  } else {
+    try { process.exitCode = await runGate(argv, { machine }); }
+    catch {
+      console.error(JSON.stringify({ level: 'stop', reason: 'Health gate could not complete' }));
+      process.exitCode = 1;
+    }
+  }
+}

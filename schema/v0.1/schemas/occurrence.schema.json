@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/occurrence.schema.json",
+  "title": "Responsibility occurrence (candidate v0.1, Scheduler)",
+  "description": "One durable work item per scheduled due date. occurrence_id is the responsibility id plus the originally scheduled local due date, so it is stable across retries and reschedules. A trigger firing or message sent is not completion: completed requires evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["occurrence_id", "responsibility_id", "ready_at", "due_at", "owner", "state", "last_change_at"],
+  "properties": {
+    "occurrence_id": { "type": "string", "pattern": "^RR-[A-Z]{2,6}-[0-9]{3}@[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "responsibility_id": { "type": "string", "pattern": "^RR-[A-Z]{2,6}-[0-9]{3}$" },
+    "ready_at": { "type": "string", "format": "date-time" },
+    "due_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "owner": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+    "state": { "$ref": "vocabulary.schema.json#/$defs/occurrenceState" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["ref", "observed_at"],
+        "properties": {
+          "ref": { "description": "Where the outcome can be checked (URI or record reference).", "type": "string", "minLength": 3, "maxLength": 300 },
+          "observed_at": { "type": "string", "format": "date-time" },
+          "note": { "type": "string", "maxLength": 300 }
+        }
+      }
+    },
+    "dispatch_key": { "description": "Idempotency key of the external dispatch; one per occurrence.", "type": "string", "minLength": 3, "maxLength": 120 },
+    "last_change_at": { "type": "string", "format": "date-time" },
+    "last_activity_at": { "description": "Latest activity time read from the worker's own output (log, transcript), never from its status flag. A running occurrence quiet for longer than max_activity_gap is reported stalled; stalled is a check result, never a state.", "type": "string", "format": "date-time" },
+    "change_reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+    "next_step": { "description": "What happens next, one sentence, starting with who. Shapes in tools/named-fields.mjs: anything else is dropped and reported.", "type": "string", "minLength": 1, "maxLength": 120 },
+    "next_by": { "description": "A full time with zone, or exactly none.", "type": "string", "minLength": 4, "maxLength": 25 },
+    "founder_action": { "description": "Exactly none, or the id of one open card.", "type": "string", "minLength": 3, "maxLength": 71 },
+    "plain_title": { "description": "The title in plain words.", "type": "string", "minLength": 1, "maxLength": 160 },
+    "turn": { "description": "founder, or a principal id.", "type": "string", "minLength": 7, "maxLength": 69 },
+    "you_do": { "description": "What the founder does, one sentence.", "type": "string", "minLength": 1, "maxLength": 120 },
+    "minutes": { "description": "How long it takes the founder.", "type": "integer", "minimum": 1, "maximum": 480 },
+    "about": { "description": "What it is about, one sentence.", "type": "string", "minLength": 1, "maxLength": 120 },
+    "blocker": {
+      "description": "Named blocker (common v0.2 §10): who or what blocks, since when, and the unblock action with its owner. Required in state blocked; free text such as 'waiting' is not a blocker.",
+      "type": "object", "additionalProperties": false, "required": ["what", "since", "unblock_action", "unblock_owner"],
+      "properties": {
+        "what": { "description": "Who or what blocks: a principal, record or URI.", "type": "string", "minLength": 3, "maxLength": 200 },
+        "since": { "type": "string", "format": "date-time" },
+        "unblock_action": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "unblock_owner": { "$ref": "vocabulary.schema.json#/$defs/principalId" }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "type": "object", "required": ["state"], "properties": { "state": { "const": "completed" } } },
+      "then": { "type": "object", "required": ["evidence"], "properties": { "evidence": { "type": "array", "minItems": 1 } } } },
+    { "if": { "type": "object", "required": ["state"], "properties": { "state": { "enum": ["running", "unknown"] } } },
+      "then": { "type": "object", "required": ["dispatch_key"] } },
+    { "if": { "type": "object", "required": ["state"], "properties": { "state": { "const": "blocked" } } },
+      "then": { "type": "object", "required": ["blocker"] } }
+  ]
+}

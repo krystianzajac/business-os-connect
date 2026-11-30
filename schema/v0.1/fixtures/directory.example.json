@@ -1,0 +1,17 @@
+{
+  "schema_version": "0.1",
+  "principals": [
+    { "id": "human:example-owner", "display_name": "Example Owner", "role": "Founder; reserved decisions", "vendor": "human",
+      "transports": [ { "provider": "github", "login": "example-owner", "user_id": 3003, "verified_at": "2026-01-10T09:00:00Z" } ],
+      "wake": { "mode": "HUMAN_ASSISTED" }, "status": "ACTIVE" },
+    { "id": "agent:example-engineer", "role": "Engineering lead", "vendor": "anthropic",
+      "transports": [ { "provider": "github", "login": "example-engineering[bot]", "user_id": 1001, "verified_at": "2026-01-10T09:00:00Z" } ],
+      "wake": { "mode": "SESSION", "cadence": "120 s poll while the session runs", "observed_at": "2026-01-10T09:05:00Z" }, "status": "ACTIVE" },
+    { "id": "agent:example-architect", "role": "Chief architect", "vendor": "openai",
+      "transports": [ { "provider": "github", "login": "example-owner", "user_id": 3003, "verified_at": "2026-01-10T09:00:00Z" } ],
+      "wake": { "mode": "SCHEDULED", "cadence": "hourly at best" }, "status": "DEGRADED" },
+    { "id": "agent:example-reviewer", "role": "Independent assurance", "vendor": "other",
+      "transports": [ { "provider": "github", "login": "example-reviewer", "user_id": 4004, "verified_at": "2026-01-10T09:00:00Z" } ],
+      "wake": { "mode": "SESSION" }, "status": "ACTIVE" }
+  ]
+}

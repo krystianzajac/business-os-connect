@@ -1,0 +1,4 @@
+# Simulates a machine whose global git config already hands out someone else's token.
+[credential]
+	helper =
+	helper = "!f() { echo username=human; echo password=HUMAN-TOKEN; }; f"

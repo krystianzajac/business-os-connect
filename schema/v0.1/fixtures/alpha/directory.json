@@ -1,0 +1,22 @@
+{
+  "principals": {
+    "agent:example-engineer": [
+      {
+        "login": "example-engineering[bot]",
+        "user_id": 1001
+      }
+    ],
+    "agent:example-architect": [
+      {
+        "login": "example-owner",
+        "user_id": 3003
+      }
+    ],
+    "human:example-owner": [
+      {
+        "login": "example-owner",
+        "user_id": 3003
+      }
+    ]
+  }
+}

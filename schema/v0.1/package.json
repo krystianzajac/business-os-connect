@@ -1,0 +1,20 @@
+{
+  "name": "business-os-connect-schema",
+  "version": "0.1.0-candidate",
+  "private": true,
+  "type": "module",
+  "description": "Candidate machine-readable contracts for AI Business OS agent collaboration (envelope, task state, evidence label).",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "alpha:fixture": "node tools/alpha.mjs --input fixtures/alpha/snapshot.json --directory fixtures/alpha/directory.json --state out/fixture-state.json --now 2026-01-10T12:00:00Z --out out/STATUS.fixture.md && cat out/STATUS.fixture.md",
+    "pretest": "mkdir -p out",
+    "prealpha:fixture": "mkdir -p out && rm -f out/fixture-state.json"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

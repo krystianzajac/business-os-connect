@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/vocabulary.schema.json",
+  "title": "AI Business OS shared vocabularies (candidate v0.1)",
+  "description": "Single machine-readable source for enumerations defined in prose by the common architecture v0.2 candidate (AI Business OS). Semantics are owned by Playbooks; this file is the Business Connect implementation. Candidate: values pending semantic review.",
+  "$defs": {
+    "messageType": {
+      "description": "AGENT_COLLABORATION.md envelope types plus ACK (explicit ACK, terminal by default; receipt or ACK is never acceptance or authority).",
+      "enum": [
+        "QUESTION",
+        "RESPONSE",
+        "WORK_REQUEST",
+        "ACCEPT",
+        "REJECT",
+        "NEEDS_CLARIFICATION",
+        "STATUS",
+        "RESULT",
+        "EVENT",
+        "ESCALATION",
+        "CANCEL_REQUEST",
+        "KNOWLEDGE_PROPOSAL",
+        "ACK"
+      ]
+    },
+    "deliveryState": {
+      "description": "AGENT_COLLABORATION.md delivery states.",
+      "enum": [
+        "queued",
+        "dispatched",
+        "delivered",
+        "acknowledged",
+        "failed",
+        "expired"
+      ]
+    },
+    "taskState": {
+      "description": "COMMON_ARCHITECTURE.md section 4 task states.",
+      "enum": [
+        "proposed",
+        "ready",
+        "running",
+        "blocked",
+        "in_review",
+        "verified",
+        "awaiting_authority",
+        "completed",
+        "cancelled",
+        "failed"
+      ]
+    },
+    "actionState": {
+      "description": "COMMON_ARCHITECTURE.md section 4 live side-effect states.",
+      "enum": [
+        "prepared",
+        "reserved",
+        "dispatching",
+        "confirmed",
+        "definitely_not_executed",
+        "unknown",
+        "reconciled"
+      ]
+    },
+    "evidenceLabel": {
+      "description": "Coding v6.10 evidence vocabulary, used exactly (COMMON_ARCHITECTURE.md section 2).",
+      "enum": [
+        "SPECIFIED",
+        "TESTED LOCALLY",
+        "INTEGRATED",
+        "EXTERNALLY ENFORCED",
+        "OBSERVED IN OPERATION"
+      ]
+    },
+    "validationType": {
+      "description": "COMMON_ARCHITECTURE.md section 8; separate dimension from evidence label.",
+      "enum": [
+        "PACKAGE",
+        "POLICY_MODEL",
+        "AGENT_ACCEPTANCE",
+        "LIVE_INTEGRATION"
+      ]
+    },
+    "recipientDecision": {
+      "description": "COMMON_ARCHITECTURE.md section 4 recipient decision.",
+      "enum": [
+        "accepted",
+        "rejected",
+        "blocked",
+        "needs_clarification"
+      ]
+    },
+    "messageId": {
+      "description": "Stable logical message ID, unique per producer and unchanged across retries. Opaque ULID preferred; legacy pilot labels such as AB-XYZ-001 remain valid, with no forced migration.",
+      "type": "string",
+      "anyOf": [
+        {
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        {
+          "pattern": "^[A-Z]{2,6}-[A-Z0-9]{2,12}-[A-Z0-9-]{1,24}$"
+        }
+      ]
+    },
+    "principalId": {
+      "description": "Scoped principal ID with its kind. Identity is resolved in a verified directory by the trusted adapter; a role string is not an identity.",
+      "type": "string",
+      "pattern": "^(human|agent|service):[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "occurrenceState": {
+      "description": "Scheduler occurrence states (SCHEDULER direction). A trigger firing or message sent is not completion; unknown is never treated as completed or blindly retried.",
+      "enum": [
+        "scheduled",
+        "due",
+        "running",
+        "blocked",
+        "awaiting_authority",
+        "completed",
+        "missed",
+        "cancelled",
+        "unknown"
+      ]
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/roadmap.schema.json",
+  "title": "Living roadmap record (candidate v0.1)",
+  "description": "One authoritative roadmap per business. Inclusion grants no authority, spend or execution. Items point to their authoritative work records and never duplicate a task store. Baseline (approved), forecast (current) and actual are kept apart; changes and misses stay in history.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["business", "updated_at", "items"],
+  "properties": {
+    "business": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "items": { "type": "array", "items": { "$ref": "#/$defs/item" } }
+  },
+  "$defs": {
+    "level": { "enum": ["low", "medium", "high"] },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "function", "horizon", "status", "owner", "sponsor", "outcome_measure", "strategic_fit", "risk", "confidence", "review_date"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^RM-[A-Z]{2,6}-[0-9]{3}$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "function": { "enum": ["executive", "gtm", "operations", "finance", "cx", "quality", "pm", "it", "people", "legal"] },
+        "horizon": { "description": "now: approved commitment with confirmed capacity. next: planned, not promised. later: conditional.", "enum": ["now", "next", "later"] },
+        "status": { "enum": ["proposed", "approved", "in_progress", "done", "dropped", "missed"] },
+        "owner": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+        "sponsor": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+        "outcome_measure": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "strategic_fit": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "dependencies": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^RM-[A-Z]{2,6}-[0-9]{3}$" } },
+        "capacity": { "description": "Confirmed or assumed capacity, including BAU constraints.", "type": "string", "maxLength": 300 },
+        "cost_assumption": { "type": "string", "maxLength": 300 },
+        "risk": { "$ref": "#/$defs/level" },
+        "confidence": { "$ref": "#/$defs/level" },
+        "baseline": {
+          "description": "The approved baseline. Changing it needs a decision reference.",
+          "type": "object", "additionalProperties": false, "required": ["date", "target"],
+          "properties": { "date": { "type": "string", "format": "date" }, "target": { "type": "string", "minLength": 1, "maxLength": 300 } }
+        },
+        "forecast": { "description": "Current forecast date; may differ from the baseline.", "type": "string", "format": "date" },
+        "actual": { "type": "string", "format": "date" },
+        "decision": { "description": "Reference to the approving decision record.", "type": "string", "minLength": 3, "maxLength": 300 },
+        "review_date": { "type": "string", "format": "date" },
+        "work_refs": { "description": "URLs or ids of the authoritative work records.", "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+        "next_step": { "description": "What happens next, one sentence, starting with who. Shapes in tools/named-fields.mjs: anything else is dropped and reported.", "type": "string", "minLength": 1, "maxLength": 120 },
+        "next_by": { "description": "A full time with zone, or exactly none.", "type": "string", "minLength": 4, "maxLength": 25 },
+        "founder_action": { "description": "Exactly none, or the id of one open card.", "type": "string", "minLength": 3, "maxLength": 71 },
+        "plain_title": { "description": "The title in plain words.", "type": "string", "minLength": 1, "maxLength": 160 },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["at", "field", "from", "to", "by", "reason"],
+            "properties": {
+              "at": { "type": "string", "format": "date-time" },
+              "field": { "type": "string", "minLength": 1, "maxLength": 60 },
+              "from": {}, "to": {},
+              "by": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+              "reason": { "type": "string", "minLength": 3, "maxLength": 500 },
+              "decision": { "description": "Approving decision record; needed when the field is a baseline.", "type": "string", "minLength": 3, "maxLength": 300 }
+            }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "horizon": { "const": "now" } }, "required": ["horizon"] }, "then": { "required": ["baseline", "decision"] } },
+        { "if": { "properties": { "status": { "enum": ["done", "missed"] } }, "required": ["status"] }, "then": { "required": ["actual"] } }
+      ]
+    }
+  }
+}

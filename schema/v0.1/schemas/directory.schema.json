@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/directory.schema.json",
+  "title": "Agent directory (candidate v0.1, roadmap BC-3)",
+  "description": "One record per principal (human, agent or service). A private business configuration file, never committed with real identities to a universal repository. Registration is a claim; transport identities must be verified by the operator before status ACTIVE.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "principals"],
+  "properties": {
+    "schema_version": { "const": "0.1" },
+    "principals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "role", "vendor", "transports", "wake", "status"],
+        "properties": {
+          "id": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+          "display_name": { "type": "string", "maxLength": 80 },
+          "note": { "description": "For people. No code reads it.", "type": "string", "maxLength": 500 },
+          "role": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "vendor": { "enum": ["human", "anthropic", "openai", "google", "other"] },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["provider", "login", "user_id", "verified_at"],
+              "properties": {
+                "provider": { "const": "github" },
+                "login": { "type": "string", "minLength": 1, "maxLength": 100 },
+                "user_id": { "type": "integer", "minimum": 1 },
+                "verified_at": { "type": "string", "format": "date-time" }
+              }
+            }
+          },
+          "wake": {
+            "type": "object", "additionalProperties": false, "required": ["mode"],
+            "properties": {
+              "mode": { "enum": ["EVENT", "SCHEDULED", "SESSION", "HUMAN_ASSISTED"] },
+              "from": { "description": "Principals whose verified requests may start this one. An empty list is nobody.", "type": "array", "uniqueItems": true, "items": { "$ref": "vocabulary.schema.json#/$defs/principalId" } },
+              "cadence": { "type": "string", "maxLength": 120 },
+              "evidence": { "type": "string", "format": "uri" },
+              "observed_at": { "type": "string", "format": "date-time" }
+            }
+          },
+          "status": { "enum": ["ACTIVE", "DEGRADED", "UNKNOWN", "SUSPENDED", "RETIRED"] },
+          "wip_cap": { "description": "Most items this principal works on at once. Ready work waiting while the principal is at its cap is not idle (common v0.2 §10).", "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}
