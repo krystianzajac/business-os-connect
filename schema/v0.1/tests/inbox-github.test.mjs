@@ -80,7 +80,7 @@ test('search is never used, quiet repositories cost two calls, and busy ones one
   const r = run({ repos: { quiet: [], a: Array.from({ length: 40 }, (_, i) => thread(i + 1, chat(4))) } }); good(r, []);
   assert.ok(!r.calls.some((c) => c.includes('/search'))); assert.equal(r.calls.filter((c) => c.includes('/quiet/')).length, 2); assert.equal(r.calls.filter((c) => c.includes('/a/')).length, 11);
 });
-test('temporary files go under TMPDIR, so the clean-up check sees them', () => { const r = run({ ...W(), raw: { '/installation/repositories': '[' } }, {}); failed(r); const src = readFileSync(new URL('../tools/inbox-github.sh', import.meta.url), 'utf8'); assert.equal((src.match(/mktemp/g) || []).length, 2); assert.match(src, /mktemp -d "\$\{TMPDIR:-\/tmp\}\/inbox\.XXXXXX" 2>\/dev\/null \|\| mktemp -d\)/); });
+test('temporary files go under TMPDIR, so the clean-up check sees them', () => { const r = run({ ...W(), raw: { '/installation/repositories': '[' } }, {}); failed(r); const src = readFileSync(new URL('../tools/inbox-github.sh', import.meta.url), 'utf8'); assert.equal((src.match(/mktemp/g) || []).length, 2); assert.match(src, /mktemp -d "\$\{TMPDIR:-\/tmp\}\/inbox\.XXXXXX" 2>\/dev\/null \|\| TMPDIR=\/tmp mktemp -d\)/); });
 test('output never carries message bodies', () => { assert.equal(run(W()).text.includes('Private prose'), false); });
 
 const mal = (o) => render(env({ in_reply_to: 'not a list', ...o })); const opened = (number, body, o) => thread(number, [], { body, user: { login: 'example-boss[bot]', id: 22 }, html_url: `https://example.invalid/${number}`, updated_at: ago(900), ...o });

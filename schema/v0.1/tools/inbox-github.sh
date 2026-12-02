@@ -18,7 +18,7 @@ OWNER="${ABOS_OWNER:-$(cat "$HOME_DIR/config/owner" 2>/dev/null || true)}"
 observed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fail() { jq -n --arg o "$observed" --arg e "$1" '{mode: "live", observed_at: $o, records: [], read_error: $e}'; exit 3; }
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/inbox.XXXXXX" 2>/dev/null || mktemp -d)" || exit 3; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/inbox.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d)" || exit 3; trap 'rm -rf "$tmp"' EXIT
 # What every row must carry. An account GitHub no longer has is null, or null in both parts.
 ROW='((.id | type) == "number" and ((.html_url // "") | type) == "string" and ((.html_url // "") | startswith("https://")) and (has("user") and (.user == null or ((.user | type) == "object" and (((.user.login | type) == "string" and (.user.id | type) == "number") or ((.user | has("login") and has("id")) and .user.login == null and .user.id == null))))) and ((.created_at | type) == "string" and (.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))) and ((.updated_at | type) == "string" and (.updated_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))) and has("body") and (.body == null or (.body | type) == "string"))'
 rows() { jq -rs "if length == 1 then .[0] | (if type == \"object\" then .repositories else . end) | if type == \"array\" and all(.[]; type == \"object\") then length else error(\"not a list\") end else error(\"not one document\") end" "$tmp/page" 2>/dev/null; }

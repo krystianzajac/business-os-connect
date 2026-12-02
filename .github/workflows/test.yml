@@ -1,0 +1,35 @@
+# The schema tests and the GitHub App auth recipe's offline tests, on every pull request and on main. Read-only: no secrets, no write token, and pull_request (never
+# pull_request_target), so a pull request from a fork runs with nothing but read access to this repository.
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  schema:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Schema tests (schema/v0.1)
+        working-directory: schema/v0.1
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+  recipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GitHub App auth recipe (offline, against a mock API; the file backend, not the macOS keychain)
+        working-directory: recipes/agent-github-app-auth
+        run: bash tests/run_tests.sh
