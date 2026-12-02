@@ -16,7 +16,7 @@ const clean = () => {
   try { renameSync(dir, aside); } catch (e) { why = `${e.code || e.message}`; }
   if (!why) try { rmSync(aside, { recursive: true, force: true }); } catch (e) { why = `${e.code || e.message}`; try { renameSync(aside, dir); } catch { /* what is left keeps the name aside */ } }
   for (let i = 0; i < 10 && !why; i++) { if (existsSync(dir) || existsSync(aside)) why = 'it came back'; else pause(10); }
-  if (why) { process.stderr.write(`tmp.mjs: ${dir} was not removed (${why}): is a process still writing to it?\n`); if (!process.exitCode) process.exitCode = 1; }
+  if (why) { process.stderr.write(`tmp.mjs: ${dir} was not removed (${why})${existsSync(aside) ? `; ${aside} is left too` : ''}: is a process still writing to it?\n`); if (!process.exitCode) process.exitCode = 1; }
 };
 process.on('exit', clean);
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(1)); // the exit handler cleans
