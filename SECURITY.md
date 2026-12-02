@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report it privately to the repository owner, through the contact details on their GitHub profile. Never in an issue, pull request or discussion, and with no real credentials, personal data or business records in it.
+Report it privately through GitHub's private vulnerability reporting: **Report a vulnerability** on this repository's **Security** tab. If that is not shown, contact the repository owner through their GitHub profile. Never in an issue, pull request or discussion, and with no real credentials, personal data or business records in it.
 
 Include what is affected (file, commit or release), how to reproduce it, and what an attacker could do. We acknowledge within five working days and agree a disclosure date with you.
 
