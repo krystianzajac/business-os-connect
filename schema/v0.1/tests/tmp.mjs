@@ -1,6 +1,6 @@
 // One folder per test process, removed when it ends: pass, failure, uncaught error or a stop signal.
 // A removal that fails is reported and fails the run: something a test started is probably still writing there. No retries.
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,7 +8,14 @@ let root = null;
 const clean = () => {
   if (!root) return;
   const dir = root; root = null; let why = null;
-  try { rmSync(dir, { recursive: true, force: true }); if (existsSync(dir)) why = 'it came back'; } catch (e) { why = `${e.code || e.message}`; }
+  // First moved aside in one step, then removed (moved back if that fails, so what is left keeps its name): what still writes makes the folder again under its own name, which is seen, and the
+  // removal ends (on Linux a recursive removal otherwise chases a writer for as long as it writes; on macOS it fails at once).
+  // The name is watched for a tenth of a second after: a process still writing makes it again within that.
+  const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const aside = `${dir}.removing`;
+  try { renameSync(dir, aside); } catch (e) { why = `${e.code || e.message}`; }
+  if (!why) try { rmSync(aside, { recursive: true, force: true }); } catch (e) { why = `${e.code || e.message}`; try { renameSync(aside, dir); } catch { /* what is left keeps the name aside */ } }
+  for (let i = 0; i < 10 && !why; i++) { if (existsSync(dir) || existsSync(aside)) why = 'it came back'; else pause(10); }
   if (why) { process.stderr.write(`tmp.mjs: ${dir} was not removed (${why}): is a process still writing to it?\n`); if (!process.exitCode) process.exitCode = 1; }
 };
 process.on('exit', clean);

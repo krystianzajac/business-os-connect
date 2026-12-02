@@ -39,7 +39,7 @@ if [ -f "$OUTBOX" ] && jq -e --arg id "$id" 'select(.message_id == $id)' "$OUTBO
 check() { local said; said=$(node "$ENVTOOL" text "$1") && [ "$said" = ok ] || die "$2 refused or not checked; not posted"; }
 check "$text" "text"
 
-W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || mktemp -d); trap 'rm -rf "$W"' EXIT
+W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
 printf '%s' "$label" > "$W/label"; check "$W/label" "label"
 jq -n --arg id "$id" --arg from "$from" --arg to "$to" --arg cc "$cc" --arg type "$type" --arg irt "$irt" \
       --arg subject "$subject" --arg expect "$expect" --arg due "$due" --arg label "$label" \

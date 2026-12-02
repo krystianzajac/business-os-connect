@@ -16,7 +16,7 @@ done
 [ -n "$OWNER" ] || { echo "access-inventory: set ABOS_OWNER or $HOME_DIR/config/owner" >&2; exit 2; }
 [[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "access-inventory: bad owner" >&2; exit 2; }
 
-obs="$(mktemp "${TMPDIR:-/tmp}/access.XXXXXX" 2>/dev/null || mktemp)"; err="$(mktemp "${TMPDIR:-/tmp}/access.XXXXXX" 2>/dev/null || mktemp)"; trap 'rm -f "$obs" "$err"' EXIT
+obs="$(mktemp "${TMPDIR:-/tmp}/access.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp)"; err="$(mktemp "${TMPDIR:-/tmp}/access.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp)"; trap 'rm -f "$obs" "$err"' EXIT
 BODY=""; STATUS=""
 # get PATH -> sets STATUS (ok|denied|error) and BODY
 get() {
