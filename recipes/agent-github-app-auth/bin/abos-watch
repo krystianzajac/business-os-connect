@@ -24,16 +24,18 @@ SELF_LOGIN="${ABOS_WATCH_SELF:-$(jq -r .bot_login <<<"$CFG")}"
 MAX_ITEMS="${ABOS_WATCH_MAX:-50}"
 peek=0
 mkdir -p "$(dirname "$STATE")"
+# UTC time N seconds ago, on macOS (BSD date) and Linux (GNU date) alike.
+ago() { [[ "$1" =~ ^[0-9]+$ ]] || { echo "abos-watch: seconds must be a whole number: $1" >&2; exit 2; }; date -u -v-"$1"S +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 
 case "${1:-}" in
   --peek) peek=1 ;;
   --reset) h="${2:?hours}"; [[ "$h" =~ ^[0-9]+$ ]] || { echo "hours must be numeric" >&2; exit 2; }
-           jq -n --arg c "$(date -u -v-"${h}"H +%Y-%m-%dT%H:%M:%SZ)" '{cursor:$c, seen:[]}' > "$STATE"; echo "cursor reset to $h hours ago"; exit 0 ;;
+           jq -n --arg c "$(ago $(( h * 3600 )))" '{cursor:$c, seen:[]}' > "$STATE"; echo "cursor reset to $h hours ago"; exit 0 ;;
   "") ;;
   *) echo "usage: abos-watch [--peek] [--reset HOURS]" >&2; exit 2 ;;
 esac
 
-[ -f "$STATE" ] || jq -n --arg c "$(date -u -v-24H +%Y-%m-%dT%H:%M:%SZ)" '{cursor:$c, seen:[]}' > "$STATE"
+[ -f "$STATE" ] || jq -n --arg c "$(ago 86400)" '{cursor:$c, seen:[]}' > "$STATE"
 
 # One run at a time, so overlapping runs cannot report the same events twice.
 LOCK="$STATE.lock"
@@ -52,7 +54,7 @@ cursor="$(jq -r .cursor "$STATE")"   # global floor; each endpoint keeps its own
 # run start minus an overlap window that absorbs clock skew. The seen-set removes
 # the duplicates the overlap causes.
 OVERLAP="${ABOS_WATCH_OVERLAP_SECONDS:-120}"
-default_next="$(date -u -v-"${OVERLAP}"S +%Y-%m-%dT%H:%M:%SZ)"
+default_next="$(ago "$OVERLAP")"
 PAGE="${ABOS_WATCH_PAGE:-100}"
 items="[]"
 cursors="$(jq -c '.cursors // {}' "$STATE")"

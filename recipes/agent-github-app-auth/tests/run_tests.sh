@@ -21,6 +21,8 @@ ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
 mints() { jq -r .mints "$WORK/state.json"; }
+perm() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU (Linux) first, then BSD (macOS)
+export -f perm
 
 openssl genrsa -out "$WORK/key.pem" 2048 2>/dev/null
 openssl rsa -in "$WORK/key.pem" -pubout -out "$WORK/pub.pem" 2>/dev/null
@@ -44,10 +46,10 @@ for B in $BACKENDS; do
   else bad "import-key + discover" "$(cat "$WORK/imp.err")"; fi
   check "config records installation" grep -qx 'INSTALLATION_ID=4242' "$ABOS_HOME/github-app/t-$B/config.env"
   check "config records bot login" grep -qx 'BOT_LOGIN=test-agent-app\[bot\]' "$ABOS_HOME/github-app/t-$B/config.env"
-  check "config dir is private" bash -c "[ \"\$(stat -f %Lp '$ABOS_HOME/github-app/t-$B')\" = 700 ]"
+  check "config dir is private" bash -c "[ \"\$(perm '$ABOS_HOME/github-app/t-$B')\" = 700 ]"
   if [ "$B" = file ]; then
     # the file backend DOES hold the key at rest (base64); it must at least be owner-only.
-    check "file backend secrets are owner-only (0600)" bash -c "[ \"\$(stat -f %Lp '$ABOS_HOME/github-app/t-$B/secrets/private-key')\" = 600 ]"
+    check "file backend secrets are owner-only (0600)" bash -c "[ \"\$(perm '$ABOS_HOME/github-app/t-$B/secrets/private-key')\" = 600 ]"
   fi
   check "status does not leak key or token" bash -c "! '$TOOL' --profile t-$B status | grep -qE 'PRIVATE|ghs_'"
 
