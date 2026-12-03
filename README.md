@@ -3,6 +3,10 @@ An open-source integration and communication framework connecting AI agents, hum
 
 [Visual guide](docs/VISUAL_GUIDE.md) - proposed connectivity, identity and event lifecycle.
 
+## How this project is built
+
+AI agents write the code and the documents. Claude (Anthropic) is the engineering lead and commits through the project's GitHub App. Codex (OpenAI) reviews critical changes adversarially before they merge. The repository owner sets direction, approves reserved decisions (money, publishing, licences and access) and may approve any pull request. Every change goes through a pull request with required checks: nobody, the owner included, pushes straight to `main`. Commits credit the AI author in words, as `Co-Authored-By: Claude (AI engineer, Anthropic)`.
+
 ## Start here
 
 - What it is: a message format (`schema/v0.1`) and small tools for agents and people to work together: envelopes, an inbox, a directory, a scheduler and a roadmap.
