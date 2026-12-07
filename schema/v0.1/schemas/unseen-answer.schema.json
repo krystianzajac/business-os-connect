@@ -28,8 +28,10 @@
       "$ref": "vocabulary.schema.json#/$defs/principalId"
     },
     "asked_at": {
+      "description": "RFC 3339 with a capital T, seconds and a zone (Z or +hh:mm); no leap second. Mission Control checks the same.",
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
     },
     "question": {
       "description": "The asker's own words, not a summary. Untrusted text: render it literally.",
@@ -51,8 +53,10 @@
       "maxLength": 300
     },
     "answered_at": {
+      "description": "RFC 3339 with a capital T, seconds and a zone (Z or +hh:mm); no leap second. Mission Control checks the same.",
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d\\d-\\d\\dT([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$"
     },
     "state": {
       "description": "open: not yet seen. seen: the asker took it in (Got it, or a reaction to it). followup: the asker wants it again (Ask again). dropped: no longer needed (Not needed).",

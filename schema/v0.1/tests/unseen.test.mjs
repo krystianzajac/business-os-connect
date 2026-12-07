@@ -133,4 +133,14 @@ test('morning: a parseable but damaged unseen-answer receipt is uncertain; recei
   writeFileSync(taps, `${JSON.stringify({ id: 'RR-CMT-001', answer: 'Yes', at: '2026-01-11T08:00:00.000Z' })}\n`); assert.equal(run().status, 0, 'a card answer is no damaged tap');
   writeFileSync(taps, `${JSON.stringify({ id: 'UA-ENG-002', answer: 'Got it', at: '2026-01-11T08:00:00.000Z' })}\n`);
   const r = run(); assert.equal(r.status, 1); assert.match(r.stdout, /^One answer.*may be answered already\.\n$/); assert.match(r.stderr, /one tap could not be read/);
+test('a malformed receipt never changes an open answer: every field is typed before anything is looked up', () => {
+  const recs = readLog(text).records; const state = (rows) => applyTaps(recs, rows, MC).find((r) => r.id === 'UA-ENG-002').state;
+  const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z'); assert.equal(state([t]), 'seen');
+  for (const o of [{ answer: ['Got it'] }, { occurrence_id: ['UA-ENG-002@2026-01-09'] }, { id: ['UA-ENG-002'] }, { occurrence_id: '' }, { occurrence_id: 'UA-ENG-002@soon' }, { asker: '' }, { asker: ['human:example-owner'] }, { via: ['mission-control'] }, { at: undefined, tapped_at: ['2026-01-10T08:00:00.000Z'] }]) assert.equal(state([{ ...t, ...o }]), 'open', JSON.stringify(o));
+  for (const bad of [null, [], ['UA-ENG-002', 'Got it'], 'UA-ENG-002']) assert.equal(state([bad]), 'open');
+});
+test('the shared cases: the validator judges each as the fixture says (Mission Control runs the same file)', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('../fixtures/unseen-answer-cases.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 30);
+  for (const c of cases) assert.equal(validateRecord(c.record).length === 0, c.valid, c.name);
 });

@@ -1,0 +1,692 @@
+{
+ "note": "Cases every reader of the unseen-answer record must judge alike. Mission Control keeps a byte-for-byte copy (mc/fixtures/unseen-answer-cases.json) and runs it through its own reader.",
+ "cases": [
+  {
+   "name": "the example",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "question of 251 supplementary characters (502 UTF-16 units)",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "question of 500 code points",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "question of 501 code points",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_short of 400 supplementary characters",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_short of 401 code points",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_short of 3 lines",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "a\nb\nc",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_short of 4 lines",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "a\nb\nc\nd",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_short with a carriage return",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "a\rb",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_ref of 300 supplementary characters",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answer_ref of 301",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "id as an array",
+   "valid": false,
+   "record": {
+    "id": [
+     "UA-ENG-002"
+    ],
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "id of another shape",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-02",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "asker as an array",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": [
+     "human:example-owner"
+    ],
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "agent that is no principal",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "Free text",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "agent as an array",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": [
+     "agent:example-engineer"
+    ],
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "an extra field",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ],
+    "extra": 1
+   }
+  },
+  {
+   "name": "no why_logged",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer"
+   }
+  },
+  {
+   "name": "why_logged empty",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": []
+   }
+  },
+  {
+   "name": "why_logged repeated",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy",
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "why_logged unknown",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "trivial"
+    ]
+   }
+  },
+  {
+   "name": "state unknown",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "Open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "question empty",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at with an offset",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T15:12:00+01:00",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at with fractions",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00.250Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at with a space",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09 14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at in lower case",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09t14:12:00z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at without seconds",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at without a zone",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at with a short offset",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00+0100",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at on 30 February",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-02-30T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at at hour 24",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T24:00:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered_at at second 60",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T23:59:60Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "asked_at on 29 February in a leap year",
+   "valid": true,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2024-02-29T10:00:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "asked_at on 29 February in another year",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2025-02-29T10:00:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "answered before asked",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:00:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "asked_at with a space",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09 14:10:00Z",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  },
+  {
+   "name": "asked_at with a short offset",
+   "valid": false,
+   "record": {
+    "id": "UA-ENG-002",
+    "asker": "human:example-owner",
+    "asked_at": "2026-01-09T15:10:00+0100",
+    "question": "can we keep the old domain as a redirect?",
+    "answer_short": "Yes, for 12 months at no cost.",
+    "answer_ref": "chat with agent:example-engineer, 9 Jan 14:12",
+    "answered_at": "2026-01-09T14:12:00Z",
+    "state": "open",
+    "agent": "agent:example-engineer",
+    "why_logged": [
+     "busy"
+    ]
+   }
+  }
+ ]
+}
