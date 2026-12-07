@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Offline test suite for abos-gh-app against a mock GitHub API.
 # Usage: tests/run_tests.sh [--keychain]   (--keychain also exercises the macOS keychain backend)
+# Expected: "passed: N  failed: 0"; N per platform and backend is stated in RECIPE.md, Evidence.
 set -uo pipefail
+
+missing=""
+for c in bash git curl jq openssl python3 shasum; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
+[ -z "$missing" ] || { echo "missing prerequisite(s):$missing (see RECIPE.md, Prerequisites)" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TOOL="$HERE/../bin/abos-gh-app"
@@ -27,7 +32,7 @@ export -f perm
 openssl genrsa -out "$WORK/key.pem" 2048 2>/dev/null
 openssl rsa -in "$WORK/key.pem" -pubout -out "$WORK/pub.pem" 2>/dev/null
 openssl genrsa -out "$WORK/wrong.pem" 2048 2>/dev/null
-MOCK_FAIL_REPO_FILE="$WORK/fail-repo" MOCK_TOKEN_TTL=3000 python3 -I "$HERE/mock_github.py" "$PORT" "$WORK/pub.pem" 123456 "$WORK/state.json" &
+MOCK_FAIL_REPO_FILE="$WORK/fail-repo" MOCK_GRANTED_FILE="$WORK/granted.json" MOCK_TOKEN_TTL=3000 python3 -I "$HERE/mock_github.py" "$PORT" "$WORK/pub.pem" 123456 "$WORK/state.json" &
 MOCK_PID=$!
 for _ in $(seq 50); do curl -s "http://127.0.0.1:$PORT/app" >/dev/null 2>&1 && break; sleep 0.1; done
 
@@ -189,6 +194,100 @@ for env in "" "ABOS_DOORBELL_REPO=example-repo" "ABOS_DOORBELL_BRANCH=example/do
   out="$(env -u ABOS_DOORBELL_REPO -u ABOS_DOORBELL_BRANCH $env ABOS_HOME="$DH/home" ABOS_GH_BROKER="$DH/broker" bash "$DB" EX-ABC-001 https://github.com/example/repo/issues/1 2>&1)"; rc=$?
   [ $rc -eq 2 ] && printf '%s' "$out" | grep -q "no default repository or branch" && [ ! -e "$DH/home" ] && [ ! -e "$DH/broker.log" ] && ok "doorbell: refuses without repo and branch (${env:-neither}), writes nothing" || bad "doorbell: no default (${env:-neither})" "rc=$rc $out"
 done
+
+# ---------------------------------------------------------------- git credential helper scope
+echo "credential helper scope"
+H() { printf 'protocol=https\nhost=github.com\npath=%s\n\n' "$1" | "$TOOL" --profile t-watch git-credential get; }
+lastreq() { jq -c '.last_req' "$WORK/state.json"; }
+"$TOOL" --profile t-watch revoke 2>/dev/null; m0="$(mints)"
+out="$(H example-owner/repo-one.git)"
+printf '%s' "$out" | grep -q '^password=ghs_mock' && ok "helper: answers for an installed repository" || bad "helper: answer" "$out"
+[ "$(lastreq)" = '{"repositories":["repo-one"],"permissions":{"contents":"write","metadata":"read"}}' ] \
+  && ok "helper: token request names only that repository, contents write and metadata read" || bad "helper: token scope" "$(lastreq)"
+H example-owner/repo-one.git >/dev/null
+[ "$(mints)" = $((m0 + 1)) ] && ok "helper: second get for the same repository reuses the cached token" || bad "helper: cache" "mints delta $(( $(mints) - m0 ))"
+H example-owner/repo-two >/dev/null
+[ "$(mints)" = $((m0 + 2)) ] && [ "$(jq -c '.repositories' <<<"$(lastreq)")" = '["repo-two"]' ] && ok "helper: another repository gets its own token" || bad "helper: per-repo token" "$(lastreq)"
+out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | ABOS_GH_GIT_CONTENTS=read "$TOOL" --profile t-watch git-credential get)"
+printf '%s' "$out" | grep -q '^password=ghs_mock' && [ "$(jq -c '.permissions' <<<"$(lastreq)")" = '{"contents":"read","metadata":"read"}' ] \
+  && ok "helper: ABOS_GH_GIT_CONTENTS=read asks for contents read" || bad "helper: read mode" "$(lastreq)"
+out="$(H example-owner/not-installed.git 2>/dev/null)"
+[ "$out" = "quit=1" ] && ok "helper: refused mint (422) for a repository outside the installation gives quit=1" || bad "helper: 422" "$out"
+out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | ABOS_GH_GIT_CONTENTS=admin "$TOOL" --profile t-watch git-credential get 2>/dev/null)"
+[ "$out" = "quit=1" ] && ok "helper: unknown ABOS_GH_GIT_CONTENTS value gives quit=1" || bad "helper: bad mode" "$out"
+
+# ---------------------------------------------------------------- api input and status
+echo "api"
+for p in '/repos/a b' $'/repos/a\tb' '/repos/a"b' "/repos/a'b" '/repos/a`b' '/repos/a$b' '/repos/a\b' '/repos/../x' '/repos/a[1]' '/repos/a]'; do
+  err="$("$TOOL" --profile t-watch api "$p" 2>&1 >/dev/null)"; rc=$?
+  [ $rc -ne 0 ] && printf '%s' "$err" | grep -q 'disallowed characters' && ok "api rejects $(printf '%q' "$p")" || bad "api rejects $(printf '%q' "$p")" "rc=$rc $err"
+done
+err="$("$TOOL" --profile t-watch api /repos/example-owner/not-installed 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$err" | grep -q 'HTTP 404' && ok "api reports a non-2xx response as an error with its status" || bad "api non-2xx" "rc=$rc $err"
+
+# ---------------------------------------------------------------- reduced App (issues and metadata only)
+echo "reduced App"
+# validate never trusts a cached token: cache one, change the App's grant, validate must show the new grant
+"$TOOL" --profile t-watch token >/dev/null; m0="$(mints)"
+printf '{"metadata":"read","issues":"write"}' > "$WORK/granted.json"
+printf '{"metadata":"read"}' > "$WORK/req-fresh.json"
+"$TOOL" --profile t-watch validate --required "$WORK/req-fresh.json" > "$WORK/valf.out" 2>&1
+grep -q 'PASS  fresh installation token minted now (permissions it carries: {"metadata":"read","issues":"write"})' "$WORK/valf.out" && [ "$(mints)" -gt "$m0" ] \
+  && ok "validate mints a fresh token and reports the permissions it carries, never a cached one" || bad "validate fresh token" "$(cat "$WORK/valf.out")"
+export ABOS_HOME="$WORK/home-reduced"
+R() { "$TOOL" --profile t-r "$@"; }
+R import-key "$WORK/key.pem" --app-id 123456 --owner example-owner --backend file >/dev/null 2>&1 && ok "reduced: import and discover work" || bad "reduced: import"
+R set REQUIRED_REPOS repo-one
+check "reduced: api reads issue comments" R api /repos/example-owner/repo-one/issues/comments
+err="$(R api /repos/example-owner/repo-one/pulls/comments 2>&1 >/dev/null)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$err" | grep -q 'HTTP 403' && ok "reduced: api reports 403 on review comments" || bad "reduced: api 403" "rc=$rc $err"
+out="$(printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | R git-credential get 2>/dev/null)"
+[ "$out" = "quit=1" ] && ok "reduced: helper gives quit=1 when the App has no contents permission" || bad "reduced: helper" "$out"
+printf '{"metadata":"read","issues":"write"}' > "$ABOS_HOME/github-app/t-r/required-permissions.json"
+R validate > "$WORK/valr.out" 2>&1 && ok "reduced: validate passes the feedback-only profile" || bad "reduced: validate" "$(cat "$WORK/valr.out")"
+grep -q "WARN  abos-watch kind 'review' needs pull_requests read" "$WORK/valr.out" && ok "reduced: validate warns that the review kind is not covered" || bad "reduced: kinds warning" "$(cat "$WORK/valr.out")"
+ABOS_WATCH_KINDS=issue,comment R validate > "$WORK/valr2.out" 2>&1
+! grep -q "abos-watch kind" "$WORK/valr2.out" && ok "reduced: no kinds warning once review is not listed" || bad "reduced: kinds warning with issue,comment" "$(cat "$WORK/valr2.out")"
+RW() { ABOS_GH_PROFILE=t-r "$WATCH" "$@"; }
+RW --reset 1 >/dev/null; sleep 1; comment repo-one 30 erin "reduced-comment"
+cp "$ABOS_HOME/state/watch-t-r.json" "$WORK/wr.before"
+RW >/dev/null 2>"$WORK/wr.err"; rc=$?
+[ $rc -ne 0 ] && grep -q 'failed reading reviews' "$WORK/wr.err" && cmp -s "$WORK/wr.before" "$ABOS_HOME/state/watch-t-r.json" \
+  && ok "watch: by default a 403 on review comments fails the run and keeps the cursor" || bad "watch: default fail-closed" "rc=$rc $(cat "$WORK/wr.err")"
+out="$(ABOS_WATCH_KINDS=issue,comment RW)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$out" | grep -q 'reduced-comment' && printf '%s' "$out" | head -1 | grep -q 'kinds=issue,comment ' \
+  && ok "watch: ABOS_WATCH_KINDS=issue,comment reports the comment and names the kinds" || bad "watch: kinds issue,comment" "rc=$rc $out"
+for k in "" "issue,bogus" "issue,,comment" "Issue"; do
+  ABOS_WATCH_KINDS="$k" RW --peek >/dev/null 2>&1; rc=$?
+  [ $rc -eq 2 ] && ok "watch: rejects ABOS_WATCH_KINDS='$k'" || bad "watch: kinds '$k'" "rc=$rc"
+done
+rm -f "$WORK/granted.json"
+unset -f R RW
+
+# ---------------------------------------------------------------- host without the keychain tool
+echo "host without a keychain"
+NB="$WORK/nosec-bin"; mkdir -p "$NB"
+IFS=: read -ra pdirs <<<"$PATH"
+for d in "${pdirs[@]}"; do for f in "$d"/*; do
+  n="${f##*/}"; [ "$n" = security ] || [ -e "$NB/$n" ] || { [ -x "$f" ] && [ ! -d "$f" ] && ln -s "$f" "$NB/$n"; }
+done; done
+export ABOS_HOME="$WORK/home-nokc"
+for b in "" "--backend keychain"; do
+  err="$(env -u ABOS_GH_SECRET_BACKEND PATH="$NB" "$TOOL" --profile t-nokc import-key "$WORK/key.pem" --app-id 123456 --owner example-owner $b 2>&1)"; rc=$?
+  [ $rc -ne 0 ] && printf '%s' "$err" | grep -q -- '--backend file' && printf '%s' "$err" | grep -q 'ABOS_GH_SECRET_BACKEND=file' && ! printf '%s' "$err" | grep -q 'try SECRET_BACKEND' \
+    && ok "no keychain (${b:-default}): fails and names the options that work" || bad "no keychain (${b:-default}): message" "rc=$rc $err"
+  [ ! -e "$ABOS_HOME/github-app/t-nokc/config.env" ] && [ ! -e "$ABOS_HOME/github-app/t-nokc/secrets" ] \
+    && ok "no keychain (${b:-default}): no silent file fall-back and no half-written profile" || bad "no keychain (${b:-default}): profile left behind"
+done
+err="$(env -u ABOS_GH_SECRET_BACKEND PATH="$NB" "$TOOL" --profile t-nokc import-key "$WORK/key.pem" --app-id 123456 --owner example-owner --backend file 2>&1)"; rc=$?
+[ $rc -eq 0 ] && printf '%s' "$err" | grep -q 'stored in file backend' && ok "no keychain: --backend file, chosen explicitly, works" || bad "no keychain: explicit file" "rc=$rc $err"
+# a key store that fails after the backend check must also leave no config.env behind
+mkdir -p "$ABOS_HOME/github-app/t-broken"; : > "$ABOS_HOME/github-app/t-broken/secrets"   # a file where the secrets directory goes
+"$TOOL" --profile t-broken import-key "$WORK/key.pem" --app-id 123456 --owner example-owner --backend file >/dev/null 2>&1; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$ABOS_HOME/github-app/t-broken/config.env" ] && ok "failed key store leaves no config.env" || bad "failed key store" "rc=$rc"
+NB2="$WORK/noshasum-bin"; mkdir -p "$NB2"; for f in "$NB"/*; do [ "${f##*/}" = shasum ] || ln -s "$(readlink "$f")" "$NB2/${f##*/}"; done
+err="$(PATH="$NB2" "$TOOL" --profile t-nokc status 2>&1)"; rc=$?
+[ $rc -ne 0 ] && printf '%s' "$err" | grep -q "missing prerequisite 'shasum'" && ok "a missing prerequisite is named" || bad "missing prerequisite" "rc=$rc $err"
 
 echo
 echo "passed: $PASS  failed: $FAIL"
