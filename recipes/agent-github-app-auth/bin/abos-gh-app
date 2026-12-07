@@ -438,7 +438,7 @@ cmd_git_credential() { # git credential helper protocol
   case "$action" in
     get) tok="$(get_token "$repo" "{\"contents\":\"$contents\",\"metadata\":\"read\"}" 300)" && [ -n "$tok" ] || refuse
          printf 'username=x-access-token\npassword=%s\n' "$tok" ;;
-    erase) local k; for k in $(secret_list_tokens); do secret_del "$k"; token_index_del "$k"; done ;;
+    erase) cmd_revoke || true ;;   # revoke, never just forget: unconfirmed tokens stay pending
     *) ;;
   esac
 }
@@ -466,7 +466,8 @@ cmd_status() {
   local k c now; now="$(date +%s)"
   for k in $(secret_list_tokens); do
     c="$(secret_get "$k" 2>/dev/null)" || continue
-    printf 'cached %s: expires in %ss, repos=%s, perms=%s\n' "$k" \
+    printf 'cached %s%s: expires in %ss, repos=%s, perms=%s\n' "$k" \
+      "$(printf '%s' "$c" | jq -r 'if .pending_revocation then " (PENDING REVOCATION)" else "" end')" \
       "$(( $(printf '%s' "$c" | jq -r .exp) - now ))" \
       "$(printf '%s' "$c" | jq -r '.repositories | if length == 0 then "all-selected" else join(",") end')" \
       "$(printf '%s' "$c" | jq -c '.permissions')"
@@ -568,27 +569,49 @@ cmd_config() { # non-secret configuration as JSON (for companion tools)
       repos: ($repos | split(",") | map(select(length > 0)))}'
 }
 
+# A token's record leaves the revocation index only when GitHub confirms the token is invalid
+# (204 on DELETE /installation/token, or 401: already revoked or expired) or when its expiry time has
+# passed. Otherwise the record stays, marked pending revocation and no longer served from the cache,
+# and the next revoke, erase or forget retries it. Runs under the profile lock, like minting.
 cmd_revoke() {
   conf_load
-  local k tok
+  local k c tok exp code now pending=0 nk
+  lock_acquire
+  now="$(date +%s)"
   for k in $(secret_list_tokens); do
-    if tok="$(secret_get "$k" | jq -r .token 2>/dev/null)" && [ -n "$tok" ]; then
-      if ( api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS" > "$PDIR/.revoke-status" ) 2>/dev/null; then
-        log "revoked $k (HTTP $(cat "$PDIR/.revoke-status" 2>/dev/null))"
-      else
-        log "warning: could not revoke $k server-side (network?); it expires within an hour"
-      fi
-      rm -f "$PDIR/.revoke-status"
+    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }   # no secret: nothing to revoke
+    tok="$(printf '%s' "$c" | jq -r '.token // empty' 2>/dev/null)" || tok=""
+    exp="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || exp=0
+    [[ "$exp" =~ ^[0-9]{1,12}$ ]] || exp=0
+    if [ -z "$tok" ] || [ "$exp" -le "$now" ]; then
+      [ -z "$tok" ] || log "dropped $k (expired)"
+      secret_del "$k"; token_index_del "$k"; continue
     fi
-    secret_del "$k"; token_index_del "$k"
+    code="$( (api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS") 2>/dev/null)" || code=""
+    case "$code" in
+      204|401) log "revoked $k (HTTP $code)"; secret_del "$k"; token_index_del "$k" ;;
+      *)
+        pending=$((pending + 1))
+        case "$k" in
+          token-s-*) printf '%s' "$c" | jq -c '.pending_revocation = true' | secret_put "$k" ;;
+          *) # take it out of the cache (never served again) but keep the record
+             nk="token-s-$now-$$-$RANDOM"; token_index_add "$nk"
+             printf '%s' "$c" | jq -c '.pending_revocation = true' | secret_put "$nk"
+             secret_del "$k"; token_index_del "$k" ;;
+        esac
+        log "warning: revocation of $k not confirmed (${code:+HTTP $code}${code:-no answer}); kept as pending revocation, retried on the next revoke" ;;
+    esac
   done
+  lock_release
+  [ "$pending" -eq 0 ] || { log "revocation incomplete: $pending token(s) pending; run 'abos-gh-app revoke' again when GitHub is reachable"; return 1; }
 }
 
 cmd_forget() { # remove the private key and all cached tokens for this profile
   conf_load
-  cmd_revoke || true
+  local rc=0; cmd_revoke || rc=1
   secret_del private-key
-  log "private key and cached tokens removed for profile '$PROFILE' (config kept at $CONF)"
+  if [ $rc -eq 0 ]; then log "private key and cached tokens removed for profile '$PROFILE' (config kept at $CONF)"
+  else log "private key removed for profile '$PROFILE'; some tokens are still pending revocation (they expire within an hour): run 'abos-gh-app --profile $PROFILE revoke' when online"; fi
 }
 
 usage() {

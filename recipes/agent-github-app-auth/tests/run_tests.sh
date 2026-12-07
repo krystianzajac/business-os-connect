@@ -103,7 +103,7 @@ for B in $BACKENDS; do
   # no plain-http API endpoint except localhost
   check "rejects non-https API URL" bash -c "! ABOS_GH_API_URL=http://example.com '$TOOL' --profile t-$B token --min-ttl 0 >/dev/null"
   printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | T git-credential erase
-  [ ! -s "$ABOS_HOME/github-app/t-$B/token-index" ] && ok "erase drops cached tokens" || bad "erase"
+  [ ! -s "$ABOS_HOME/github-app/t-$B/token-index" ] && ok "erase revokes and drops cached tokens" || bad "erase"
 
   # git-setup isolates the repo from global credential helpers (e.g. a human's token)
   git init -q "$WORK/repo-$B"
@@ -242,6 +242,40 @@ l1="$(live)"
 "$TOOL" --profile t-watch revoke 2>/dev/null
 [ "$l1" -ge $((l0 + 3)) ] && [ "$(live)" = "$l0" ] && ok "revoke reaches tokens superseded by repeated validation" || bad "superseded tokens left live" "before=$l0 during=$l1 after=$(live)"
 [ ! -s "$ABOS_HOME/github-app/t-watch/token-index" ] && ok "revoke empties the index after superseded tokens" || bad "index after revoke"
+# a record leaves the index only when GitHub confirms revocation or the token has expired
+IDX="$ABOS_HOME/github-app/t-watch/token-index"; OFF=http://127.0.0.1:1
+"$TOOL" --profile t-watch revoke 2>/dev/null; l0="$(live)"
+"$TOOL" --profile t-watch token >/dev/null
+ABOS_GH_API_URL=$OFF "$TOOL" --profile t-watch revoke 2>"$WORK/rv.err"; rc=$?
+[ $rc -ne 0 ] && grep -q 'revocation incomplete: 1 token' "$WORK/rv.err" && [ "$(grep -c . "$IDX")" = 1 ] && grep -q '^token-s-' "$IDX" \
+  && ok "revoke with GitHub unreachable reports it and keeps the token pending" || bad "unconfirmed revoke" "rc=$rc $(cat "$WORK/rv.err") index=$(cat "$IDX" 2>/dev/null)"
+"$TOOL" --profile t-watch status | grep -q 'PENDING REVOCATION' && ok "status shows the pending token" || bad "status pending"
+m0="$(mints)"; "$TOOL" --profile t-watch token >/dev/null
+[ "$(mints)" = $((m0 + 1)) ] && ok "a pending token is never served from the cache" || bad "pending token served"
+"$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+  && ok "the next revoke retries the pending token and confirms both" || bad "pending retry" "live=$(live) l0=$l0"
+# erase with GitHub unreachable must not drop the only record
+H example-owner/repo-one.git >/dev/null
+printf 'protocol=https\nhost=github.com\npath=example-owner/repo-one.git\n\n' | ABOS_GH_API_URL=$OFF "$TOOL" --profile t-watch git-credential erase 2>/dev/null
+[ "$(grep -c . "$IDX")" = 1 ] && ok "erase with GitHub unreachable keeps the record" || bad "erase dropped the record" "$(cat "$IDX" 2>/dev/null)"
+out="$(H example-owner/repo-one.git)"; printf '%s' "$out" | grep -q '^password=ghs_mock' && ok "after erase the helper mints a new token" || bad "helper after erase" "$out"
+"$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+  && ok "every token from erase and re-mint is accounted for and revoked" || bad "erase accounting" "live=$(live) l0=$l0"
+# revoke waits for the profile lock that minting holds
+"$TOOL" --profile t-watch token >/dev/null; LK="$ABOS_HOME/github-app/t-watch/.lock"
+sleep 30 & SP=$!; mkdir "$LK"; printf '%s' "$SP" > "$LK/pid"
+( "$TOOL" --profile t-watch revoke >/dev/null 2>&1 ) & RP=$!
+sleep 1.5; held=0; kill -0 "$RP" 2>/dev/null && [ "$(grep -c . "$IDX")" = 1 ] && held=1
+rm -rf "$LK"; kill "$SP" 2>/dev/null; wait "$RP" 2>/dev/null; wait "$SP" 2>/dev/null
+[ $held = 1 ] && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] && ok "revoke waits for the minting lock, then revokes" || bad "revoke lock" "held=$held live=$(live) l0=$l0"
+# concurrent renewal during revocation: nothing escapes the index
+pids=""
+for i in 1 2 3 4; do ( "$TOOL" --profile t-watch token --min-ttl 3499 >/dev/null 2>&1 ) & pids="$pids $!"; done
+( "$TOOL" --profile t-watch revoke >/dev/null 2>&1 ) & pids="$pids $!"
+for i in 5 6; do ( "$TOOL" --profile t-watch token --min-ttl 3499 >/dev/null 2>&1 ) & pids="$pids $!"; done
+for p in $pids; do wait "$p"; done
+"$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+  && ok "tokens renewed during a concurrent revoke are all accounted for and revoked" || bad "concurrent renewal" "live=$(live) l0=$l0"
 
 # validate never trusts a cached token: cache one, change the App's grant, validate must show the new grant
 "$TOOL" --profile t-watch token >/dev/null; m0="$(mints)"
