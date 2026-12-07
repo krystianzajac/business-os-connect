@@ -89,3 +89,14 @@ test('check: exit 0 on the example, 1 on a bad line, 2 without a file', () => {
   const r = spawnSync(process.execPath, [tool, 'check', bad], { encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stdout, /"line": 5/);
   assert.equal(spawnSync(process.execPath, [tool, 'check']).status, 2);
 });
+test('a malformed receipt never changes an open answer: every field is typed before anything is looked up', () => {
+  const recs = readLog(text).records; const state = (rows) => applyTaps(recs, rows, MC).find((r) => r.id === 'UA-ENG-002').state;
+  const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z'); assert.equal(state([t]), 'seen');
+  for (const o of [{ answer: ['Got it'] }, { occurrence_id: ['UA-ENG-002@2026-01-09'] }, { id: ['UA-ENG-002'] }, { occurrence_id: '' }, { occurrence_id: 'UA-ENG-002@soon' }, { asker: '' }, { asker: ['human:example-owner'] }, { via: ['mission-control'] }, { at: undefined, tapped_at: ['2026-01-10T08:00:00.000Z'] }]) assert.equal(state([{ ...t, ...o }]), 'open', JSON.stringify(o));
+  for (const bad of [null, [], ['UA-ENG-002', 'Got it'], 'UA-ENG-002']) assert.equal(state([bad]), 'open');
+});
+test('the shared cases: the validator judges each as the fixture says (Mission Control runs the same file)', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('../fixtures/unseen-answer-cases.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 30);
+  for (const c of cases) assert.equal(validateRecord(c.record).length === 0, c.valid, c.name);
+});

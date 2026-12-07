@@ -59,6 +59,18 @@ export function readLog(text, { asker } = {}) {
  * occurrence_id is revisionOf the record), and was made after the answer was given. The latest such receipt sets the state.
  * Returns new records, each still valid for validateRecord; the input is not changed.
  */
+/**
+ * A receipt typed well enough to be read: an object with a string id of an unseen answer, a non-empty string answer, a time, a string
+ * occurrence_id naming that id and a day (id@YYYY-MM-DD), and, when present, a principal asker and a string via. Nothing is coerced.
+ */
+export function receiptShape(a) {
+  if (a === null || typeof a !== 'object' || Array.isArray(a)) return false;
+  const at = typeof a.tapped_at === 'string' ? a.tapped_at : a.at;
+  return typeof a.id === 'string' && /^UA-[A-Z]{3}-\d{3}$/.test(a.id) && typeof a.answer === 'string' && a.answer.trim() !== '' && typeof at === 'string' && Number.isFinite(Date.parse(at))
+    && typeof a.occurrence_id === 'string' && a.occurrence_id.startsWith(`${a.id}@`) && /^\d{4}-\d\d-\d\d$/.test(a.occurrence_id.slice(a.id.length + 1))
+    && (!Object.hasOwn(a, 'asker') || (typeof a.asker === 'string' && /^(human|agent|service):[a-z0-9][a-z0-9-]{1,62}$/.test(a.asker))) && (!Object.hasOwn(a, 'via') || typeof a.via === 'string');
+}
+
 export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   const when = (a) => Date.parse(typeof a.tapped_at === 'string' ? a.tapped_at : a.at);
   // An explicit asker always wins: one that names anybody else refuses the receipt, whatever its channel. A listed channel stands in only
@@ -66,7 +78,7 @@ export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   const theirs = (a) => typeof asker === 'string' && (Object.hasOwn(a, 'asker') ? a.asker === asker : typeof a.via === 'string' && channels.includes(a.via));
   const last = new Map();
   for (const a of Array.isArray(answers) ? answers : []) {
-    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Object.hasOwn(TAPS, a.answer) || !Number.isFinite(when(a)) || !theirs(a)) continue;
+    if (!receiptShape(a) || !Object.hasOwn(TAPS, a.answer) || !theirs(a)) continue; // typed first: nothing is looked up or joined before it is a string
     const k = `${a.id} ${a.occurrence_id}`; const was = last.get(k); if (!was || when(a) >= when(was)) last.set(k, a);
   }
   return records.map((r) => { const t = r.asker === asker ? last.get(`${r.id} ${revisionOf(r)}`) : null; return t && when(t) >= Date.parse(r.answered_at) ? { ...r, state: TAPS[t.answer] } : r; });
