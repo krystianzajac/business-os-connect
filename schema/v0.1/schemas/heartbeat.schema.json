@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/heartbeat.schema.json",
+  "title": "Agent heartbeat (candidate v0.1, roadmap RM-MC-013)",
+  "description": "Is one agent alive and well? Sent every 5 minutes by the business's own doctor (or the agent's own job) to that business's own Mission Control. It says how the agent is, never what it works on: no business data. Information only: it grants no authority. The receiver, not the sender, decides staleness, from its own receipt time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "agent",
+    "team",
+    "kind",
+    "status",
+    "canary",
+    "last_ok_at",
+    "issue",
+    "sent_at",
+    "key_ref"
+  ],
+  "properties": {
+    "agent": {
+      "$ref": "vocabulary.schema.json#/$defs/principalId"
+    },
+    "team": {
+      "description": "The team the agent works in, as the business names it in its own deployment.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    },
+    "kind": {
+      "description": "What runs the agent.",
+      "enum": [
+        "hermes",
+        "claude-code",
+        "codex",
+        "evals",
+        "other"
+      ]
+    },
+    "status": {
+      "description": "ok: the canary passed and nothing is wrong. degraded: it works, with a problem named in issue. down: the human-facing service does not work.",
+      "enum": [
+        "ok",
+        "degraded",
+        "down"
+      ]
+    },
+    "canary": {
+      "description": "The last real round-trip through the human-facing service (for Hermes: a real prompt through the proxy and back), never a port or process check. A canary may run less often than the heartbeat; checked_at says when it last ran.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "checked_at"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "pass",
+            "fail",
+            "not_run"
+          ]
+        },
+        "checked_at": {
+          "description": "When the canary last ran; null only when it has never run.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "last_ok_at": {
+      "description": "The last time the canary passed; null when it never has.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "issue": {
+      "description": "null when status is ok; otherwise one diagnostic code from this list. Never free text: the receiver shows its own words for each code (ISSUE_TEXT in tools/heartbeat.mjs), so no sender text is stored, shown or forwarded.",
+      "enum": [
+        null,
+        "sign_in_expired",
+        "model_error",
+        "proxy_blocked",
+        "no_reply",
+        "wrong_reply",
+        "slow_reply",
+        "not_running",
+        "crash_loop",
+        "gateway_down",
+        "canary_not_run",
+        "resources_low",
+        "other"
+      ]
+    },
+    "sent_at": {
+      "description": "The sender's clock when sent. Used against replay; never for staleness.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "key_ref": {
+      "description": "Which key signed it, never the key: hmac:<key id> for the signed POST, github:<App slug> for a line in a GitHub thread.",
+      "type": "string",
+      "pattern": "^(hmac|github):[a-z0-9][a-z0-9._-]{0,63}$"
+    }
+  }
+}
