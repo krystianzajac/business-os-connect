@@ -72,6 +72,8 @@ test('one asker per store: another asker\'s record is an error, and a receipt co
   assert.equal(got([t], { asker: 'human:someone-else', channels: ['mission-control'] }), 'open', 'the record is not that asker\'s');
   assert.equal(got([{ ...t, via: 'telegram', asker: OWNER }], { asker: OWNER }), 'seen', 'a receipt that names the asker');
   assert.equal(got([{ ...t, via: 'telegram', asker: 'human:someone-else' }], { asker: OWNER }), 'open');
+  for (const named of ['human:someone-else', null, '', 5]) assert.equal(got([{ ...t, asker: named }], MC), 'open', `an explicit asker ${JSON.stringify(named)} refuses the receipt, even on a listed channel`);
+  assert.equal(got([{ ...t, asker: OWNER }], MC), 'seen', 'the same asker on a listed channel counts');
 });
 test('a receipt is bound to the answer\'s revision, and a revision never changes', () => {
   const recs = readLog(text).records; const r = recs.find((x) => x.id === 'UA-ENG-002'); assert.equal(revisionOf(r), 'UA-ENG-002@2026-01-09');

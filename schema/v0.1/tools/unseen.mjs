@@ -53,14 +53,17 @@ export function readLog(text, { asker } = {}) {
 
 /**
  * Applies receipts (Mission Control's answers.jsonl rows: { id, answer, at, tapped_at?, occurrence_id?, via?, asker? }). A receipt
- * counts only when it is bound to the record's asker, who must be `asker` (its own `asker` field, or a `via` channel listed in
- * `channels`, which the caller lists only for a channel that serves this asker alone), and to the answer's revision (its
+ * counts only when it is bound to the record's asker, who must be `asker`: by its own `asker` field, which always wins (any other
+ * value, or a malformed one, refuses it), or, only when it names no asker, by a `via` channel listed in `channels`, which the caller
+ * lists only for a channel that serves this asker alone; and to the answer's revision (its
  * occurrence_id is revisionOf the record), and was made after the answer was given. The latest such receipt sets the state.
  * Returns new records, each still valid for validateRecord; the input is not changed.
  */
 export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   const when = (a) => Date.parse(typeof a.tapped_at === 'string' ? a.tapped_at : a.at);
-  const theirs = (a) => typeof asker === 'string' && (a.asker === asker || (typeof a.via === 'string' && channels.includes(a.via)));
+  // An explicit asker always wins: one that names anybody else refuses the receipt, whatever its channel. A listed channel stands in only
+  // for a receipt that names no asker at all.
+  const theirs = (a) => typeof asker === 'string' && (Object.hasOwn(a, 'asker') ? a.asker === asker : typeof a.via === 'string' && channels.includes(a.via));
   const last = new Map();
   for (const a of Array.isArray(answers) ? answers : []) {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Object.hasOwn(TAPS, a.answer) || !Number.isFinite(when(a)) || !theirs(a)) continue;
