@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ai-business-os.invalid/connect/v0.1/roadmap.schema.json",
   "title": "Living roadmap record (candidate v0.1)",
-  "description": "One authoritative roadmap per business. Inclusion grants no authority, spend or execution. Items point to their authoritative work records and never duplicate a task store. Baseline (approved), forecast (current) and actual are kept apart; changes and misses stay in history.",
+  "description": "One authoritative roadmap per business. Inclusion grants no authority, spend or execution. Items point to their authoritative work records and never duplicate a task store. The roadmap is an ordered backlog: rank sets the order, and there are no deadlines. A date (baseline, forecast, next_by) is allowed only when the outside world imposes it, named in external_reason. Changes stay in history.",
   "type": "object",
   "additionalProperties": false,
   "required": ["business", "updated_at", "items"],
@@ -22,7 +22,9 @@
         "title": { "type": "string", "minLength": 3, "maxLength": 160 },
         "function": { "enum": ["executive", "gtm", "operations", "finance", "cx", "quality", "pm", "it", "people", "legal"] },
         "horizon": { "description": "now: approved commitment with confirmed capacity. next: planned, not promised. later: conditional.", "enum": ["now", "next", "later"] },
-        "status": { "enum": ["proposed", "approved", "in_progress", "done", "dropped", "missed"] },
+        "status": { "description": "missed is retired: a record that says missed is migrated to in_progress (tools/roadmap.mjs migrate).", "enum": ["proposed", "approved", "in_progress", "done", "dropped"] },
+        "rank": { "description": "Backlog order: lower comes first. Set at weekly grooming.", "type": "integer", "minimum": 1 },
+        "external_reason": { "description": "Why an outside party imposes a date on this item, such as a legal or client date. The only ground for baseline, forecast or a next_by time.", "type": "string", "minLength": 3, "maxLength": 300 },
         "owner": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
         "sponsor": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
         "outcome_measure": { "type": "string", "minLength": 3, "maxLength": 300 },
@@ -33,11 +35,11 @@
         "risk": { "$ref": "#/$defs/level" },
         "confidence": { "$ref": "#/$defs/level" },
         "baseline": {
-          "description": "The approved baseline. Changing it needs a decision reference.",
+          "description": "An outside-imposed date and target, only with external_reason. Changing it needs a decision reference.",
           "type": "object", "additionalProperties": false, "required": ["date", "target"],
           "properties": { "date": { "type": "string", "format": "date" }, "target": { "type": "string", "minLength": 1, "maxLength": 300 } }
         },
-        "forecast": { "description": "Current forecast date; may differ from the baseline.", "type": "string", "format": "date" },
+        "forecast": { "description": "Current forecast of an outside-imposed date, only with external_reason.", "type": "string", "format": "date" },
         "actual": { "type": "string", "format": "date" },
         "decision": { "description": "Reference to the approving decision record.", "type": "string", "minLength": 3, "maxLength": 300 },
         "review_date": { "type": "string", "format": "date" },
@@ -62,8 +64,9 @@
         }
       },
       "allOf": [
-        { "if": { "properties": { "horizon": { "const": "now" } }, "required": ["horizon"] }, "then": { "required": ["baseline", "decision"] } },
-        { "if": { "properties": { "status": { "enum": ["done", "missed"] } }, "required": ["status"] }, "then": { "required": ["actual"] } }
+        { "if": { "properties": { "horizon": { "const": "now" } }, "required": ["horizon"] }, "then": { "required": ["decision"] } },
+        { "if": { "properties": { "status": { "const": "done" } }, "required": ["status"] }, "then": { "required": ["actual"] } },
+        { "if": { "anyOf": [{ "required": ["baseline"] }, { "required": ["forecast"] }, { "required": ["next_by"], "properties": { "next_by": { "not": { "const": "none" } } } }] }, "then": { "required": ["external_reason"] } }
       ]
     }
   }
