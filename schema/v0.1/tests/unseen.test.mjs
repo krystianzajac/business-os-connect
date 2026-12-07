@@ -164,3 +164,14 @@ test('every time field of a receipt must be a time, or the tap is refused; at st
   const noAt = { ...t }; delete noAt.at; assert.equal(receiptShape(noAt), false, 'at is required'); assert.equal(state([noAt]), 'open');
   for (const v of ['2026-01-10T08:00:00Z', '2026-01-10T09:00:00+01:00', '2024-02-29T08:00:00.5Z']) assert.equal(isTime(v), true, v);
 });
+test('morning: a damaged tap time beside a valid collection time is uncertain, never applied, and exits 1', async () => {
+  const { damaged } = await import('../tools/unseen.mjs');
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl'); const t = morningTap('Got it');
+  const run = () => spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  for (const v of [5, null, '', ['2026-01-11T08:00:00.000Z'], 'soon', '2026-02-30T08:00:00Z', '2026-01-11 08:00:00Z']) {
+    const r0 = { ...t, at: '2026-01-11T08:00:00.000Z', tapped_at: v }; assert.equal(damaged(r0), true, JSON.stringify(v));
+    writeFileSync(taps, `${JSON.stringify(r0)}\n`); const r = run();
+    assert.equal(r.status, 1, JSON.stringify(v)); assert.match(r.stdout, /^One answer from 3 or more days ago.*may be answered already\.\n$/, `the answer stays in the line: ${JSON.stringify(v)}`); assert.match(r.stderr, /one tap could not be read/);
+  }
+  const good = { ...t }; delete good.tapped_at; writeFileSync(taps, `${JSON.stringify(good)}\n`); const ok = run(); assert.equal(ok.status, 0); assert.equal(ok.stdout, '', 'no tapped_at: the valid collection time stands in');
+});
