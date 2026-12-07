@@ -24,7 +24,7 @@
         "horizon": { "description": "now: approved commitment with confirmed capacity. next: planned, not promised. later: conditional.", "enum": ["now", "next", "later"] },
         "status": { "description": "missed is retired: a record that says missed is migrated to in_progress (tools/roadmap.mjs migrate).", "enum": ["proposed", "approved", "in_progress", "done", "dropped"] },
         "rank": { "description": "Backlog order: lower comes first. Set at weekly grooming.", "type": "integer", "minimum": 1 },
-        "external_reason": { "description": "Why an outside party imposes a date on this item, such as a legal or client date. The only ground for baseline, forecast or a next_by time.", "type": "string", "minLength": 3, "maxLength": 300 },
+        "external_reason": { "description": "Why an outside party imposes a date on this item, such as a legal or client date. The only ground for a baseline date, forecast or a next_by time. Written words: no blank, no edge spaces.", "type": "string", "minLength": 3, "maxLength": 300, "pattern": "^(?=.*[\\p{L}\\p{N}])\\S(?:.*\\S)?$" },
         "owner": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
         "sponsor": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
         "outcome_measure": { "type": "string", "minLength": 3, "maxLength": 300 },
@@ -35,8 +35,8 @@
         "risk": { "$ref": "#/$defs/level" },
         "confidence": { "$ref": "#/$defs/level" },
         "baseline": {
-          "description": "An outside-imposed date and target, only with external_reason. Changing it needs a decision reference.",
-          "type": "object", "additionalProperties": false, "required": ["date", "target"],
+          "description": "The approved target (an outcome, kept without a date), and an outside-imposed date only with external_reason. Changing it needs a decision reference.",
+          "type": "object", "additionalProperties": false, "required": ["target"],
           "properties": { "date": { "type": "string", "format": "date" }, "target": { "type": "string", "minLength": 1, "maxLength": 300 } }
         },
         "forecast": { "description": "Current forecast of an outside-imposed date, only with external_reason.", "type": "string", "format": "date" },
@@ -66,7 +66,7 @@
       "allOf": [
         { "if": { "properties": { "horizon": { "const": "now" } }, "required": ["horizon"] }, "then": { "required": ["decision"] } },
         { "if": { "properties": { "status": { "const": "done" } }, "required": ["status"] }, "then": { "required": ["actual"] } },
-        { "if": { "anyOf": [{ "required": ["baseline"] }, { "required": ["forecast"] }, { "required": ["next_by"], "properties": { "next_by": { "not": { "const": "none" } } } }] }, "then": { "required": ["external_reason"] } }
+        { "if": { "anyOf": [{ "required": ["baseline"], "properties": { "baseline": { "type": "object", "required": ["date"] } } }, { "required": ["forecast"] }, { "required": ["next_by"], "properties": { "next_by": { "not": { "const": "none" } } } }] }, "then": { "required": ["external_reason"] } }
       ]
     }
   }

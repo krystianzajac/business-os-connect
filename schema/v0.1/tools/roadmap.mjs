@@ -83,25 +83,28 @@ export function views(doc) {
 
 /**
  * The no-deadlines migration (founder, 7 Dec 2026). Returns a new record and the list of changes; the input is not touched.
- * missed becomes in_progress, with a history row. Without external_reason, baseline and forecast are removed and a next_by time
- * becomes none. Open items with no rank get one after any existing rank: in_progress, then approved, then proposed, each in file order.
+ * missed becomes in_progress, with a history row. Without external_reason, the baseline date and the forecast are removed (the approved
+ * baseline target stays: it is an outcome, not a date) and a next_by time becomes none. Open items with no rank get one after any existing
+ * rank: in_progress, then the formerly missed (never first: grooming sets their place), then approved, then proposed, each in file order.
  */
 export function migrateRoadmap(doc, { by, at = new Date().toISOString() } = {}) {
   if (!/^(human|agent|service):[a-z0-9][a-z0-9-]{1,62}$/.test(by || '')) throw new Error('migrate needs --by with a principal id');
-  const out = structuredClone(doc); const changes = []; const items = Array.isArray(out.items) ? out.items : [];
+  const out = structuredClone(doc); const changes = []; const items = Array.isArray(out.items) ? out.items : []; const wasMissed = new Set();
   for (const it of items) {
     if (it.status === 'missed') {
-      it.status = 'in_progress';
+      it.status = 'in_progress'; wasMissed.add(it);
       it.history = [...(Array.isArray(it.history) ? it.history : []), { at, field: 'status', from: 'missed', to: 'in_progress', by, reason: 'No deadlines: missed is retired, the item stays in the backlog' }];
       changes.push({ id: it.id, change: 'missed -> in_progress' });
     }
     if (it.external_reason) continue;
-    for (const k of ['baseline', 'forecast']) if (k in it) { changes.push({ id: it.id, change: `${k} removed`, was: it[k] }); delete it[k]; }
+    if (it.baseline && typeof it.baseline === 'object' && 'date' in it.baseline) { changes.push({ id: it.id, change: 'baseline date removed, target kept', was: it.baseline.date }); delete it.baseline.date; }
+    if ('forecast' in it) { changes.push({ id: it.id, change: 'forecast removed', was: it.forecast }); delete it.forecast; }
     if (typeof it.next_by === 'string' && it.next_by !== 'none') { changes.push({ id: it.id, change: 'next_by -> none', was: it.next_by }); it.next_by = 'none'; }
   }
   let next = Math.max(0, ...items.map((it) => (Number.isInteger(it.rank) ? it.rank : 0)));
-  for (const status of ['in_progress', 'approved', 'proposed']) for (const it of items) {
-    if (it.status === status && !Number.isInteger(it.rank)) { it.rank = ++next; changes.push({ id: it.id, change: `rank ${it.rank}` }); }
+  const tiers = [(it) => it.status === 'in_progress' && !wasMissed.has(it), (it) => wasMissed.has(it), (it) => it.status === 'approved', (it) => it.status === 'proposed'];
+  for (const tier of tiers) for (const it of items) {
+    if (tier(it) && !Number.isInteger(it.rank)) { it.rank = ++next; changes.push({ id: it.id, change: `rank ${it.rank}` }); }
   }
   if (changes.length) out.updated_at = at;
   return { doc: out, changes };

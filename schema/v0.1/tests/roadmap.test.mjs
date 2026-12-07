@@ -28,7 +28,7 @@ test('clean roadmap is valid with no exceptions', () => {
 test('schema is strict and enforces conditional requirements', () => {
   for (const bad of [{ id: 'RM-1' }, { token: 'x' }, { horizon: 'soon' }, { owner: 'bob' }, { decision: undefined },
     { status: 'done' }, { status: 'missed' }, { status: 'missed', actual: '2026-06-10' }, { history: [{ at: NOW, field: 'forecast' }] },
-    { rank: 0 }, { rank: -1 }, { rank: 1.5 }, { rank: '1' }, { external_reason: '' },
+    { rank: 0 }, { rank: -1 }, { rank: 1.5 }, { rank: '1' }, ...['', '   ', ' x ', '...', ' Client launch', 'Client launch ', '\t\t\t'].map((external_reason) => ({ ...OUTSIDE, external_reason })), { baseline: {} },
     { baseline: OUTSIDE.baseline }, { forecast: '2026-09-30' }, { next_by: '2026-06-20T09:00:00Z' }]) {
     assert.equal(validateRoadmap(doc(item(bad))).valid, false, JSON.stringify(bad));
   }
@@ -37,7 +37,7 @@ test('schema is strict and enforces conditional requirements', () => {
 });
 
 test('no deadlines: rank and dates are optional, and a date needs an outside reason', () => {
-  for (const ok of [{ rank: undefined }, { rank: 42 }, { next_by: 'none' }, OUTSIDE, { ...OUTSIDE, next_by: '2026-06-20T09:00:00Z' }, { external_reason: 'Client launch', forecast: '2026-09-30' }]) {
+  for (const ok of [{ rank: undefined }, { rank: 42 }, { next_by: 'none' }, OUTSIDE, { ...OUTSIDE, next_by: '2026-06-20T09:00:00Z' }, { baseline: { target: 'Reconciliation time down 50%' } }, { ...OUTSIDE, external_reason: 'Ustawa o VAT, art. 106' }, { external_reason: 'Client launch', forecast: '2026-09-30' }]) {
     assert.deepEqual(validateRoadmap(doc(item(ok))).errors, [], JSON.stringify(ok));
   }
   assert.deepEqual(checkRoadmap(doc(item({ rank: undefined })), NOW), [], 'an unranked item is not an exception');
@@ -120,7 +120,7 @@ test('views carry the rank and pass on no dates', () => {
 test('migrate: missed becomes in_progress with history, dates go unless an outside reason holds them, open items get ranks', () => {
   const old = doc(
     item({ id: 'RM-OPS-001', status: 'proposed', horizon: 'later', rank: undefined, baseline: { date: '2026-06-01', target: 'x' }, forecast: '2026-06-03', next_by: '2026-06-02T09:00:00Z' }),
-    item({ id: 'RM-OPS-002', status: 'missed', rank: undefined, actual: '2026-06-10', baseline: { date: '2026-06-01', target: 'x' } }),
+    item({ id: 'RM-OPS-002', status: 'missed', rank: undefined, actual: '2026-06-10', baseline: { date: '2026-06-01', target: 'Stock errors under 1%' } }),
     item({ id: 'RM-OPS-003', status: 'approved', rank: undefined, next_by: 'none' }),
     item({ id: 'RM-OPS-004', status: 'done', rank: undefined, actual: '2026-06-01', baseline: { date: '2026-06-01', target: 'x' } }),
     item({ id: 'RM-OPS-005', status: 'in_progress', rank: undefined, ...OUTSIDE, next_by: '2026-06-20T09:00:00Z' }));
@@ -129,9 +129,11 @@ test('migrate: missed becomes in_progress with history, dates go unless an outsi
   assert.deepEqual(old, before, 'the input is untouched');
   assert.deepEqual(validateRoadmap(m).errors, []);
   const by = Object.fromEntries(m.items.map((i) => [i.id, i]));
-  assert.deepEqual(m.items.map((i) => [i.id, i.rank]), [['RM-OPS-001', 4], ['RM-OPS-002', 1], ['RM-OPS-003', 3], ['RM-OPS-004', undefined], ['RM-OPS-005', 2]]);
+  assert.deepEqual(m.items.map((i) => [i.id, i.rank]), [['RM-OPS-001', 4], ['RM-OPS-002', 2], ['RM-OPS-003', 3], ['RM-OPS-004', undefined], ['RM-OPS-005', 1]], 'a formerly missed item is never ranked first');
   assert.equal(by['RM-OPS-002'].status, 'in_progress'); assert.deepEqual(by['RM-OPS-002'].history.at(-1), { at: NOW, field: 'status', from: 'missed', to: 'in_progress', by: 'agent:example-worker', reason: 'No deadlines: missed is retired, the item stays in the backlog' });
-  for (const id of ['RM-OPS-001', 'RM-OPS-002', 'RM-OPS-004']) { assert.ok(!('baseline' in by[id]) && !('forecast' in by[id]), id); }
+  for (const id of ['RM-OPS-001', 'RM-OPS-002', 'RM-OPS-004']) { assert.ok(!('date' in by[id].baseline) && !('forecast' in by[id]), id); }
+  assert.deepEqual(by['RM-OPS-002'].baseline, { target: 'Stock errors under 1%' }, 'the approved target stays, with no date'); assert.equal(old.items[1].baseline.target, 'Stock errors under 1%');
+  assert.ok(changes.some((c) => c.id === 'RM-OPS-002' && c.change === 'baseline date removed, target kept' && c.was === '2026-06-01'));
   assert.equal(by['RM-OPS-001'].next_by, 'none'); assert.equal(by['RM-OPS-003'].next_by, 'none');
   assert.deepEqual([by['RM-OPS-005'].baseline, by['RM-OPS-005'].forecast, by['RM-OPS-005'].next_by], [OUTSIDE.baseline, OUTSIDE.forecast, '2026-06-20T09:00:00Z'], 'an outside date stays');
   assert.equal(by['RM-OPS-004'].actual, '2026-06-01', 'what happened stays');
