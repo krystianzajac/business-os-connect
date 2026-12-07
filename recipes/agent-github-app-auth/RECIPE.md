@@ -174,14 +174,14 @@ For an agent that only files and reads issues (for example, feedback to another 
 
 | Tool | Purpose |
 |---|---|
-| `abos-gh-app` | Signs an RS256 app JWT and mints installation tokens (optionally narrowed to repositories and permissions). Caches them in the keychain and renews them under a PID-owned lock: below 10 minutes remaining for `token`, below 5 minutes for git and `gh`. Also acts as git credential helper (its token covers only the repository git asked about), `gh` wrapper, validator (always on a freshly minted token) and read-only `api` client |
+| `abos-gh-app` | Signs an RS256 app JWT and mints installation tokens (optionally narrowed to repositories and permissions). Caches them in the keychain, keyed to the API, App, owner, installation, repositories and permissions, and renews them under a PID-owned lock; a token replaced before it expires stays in the revocation index, so `revoke` reaches every token still live: below 10 minutes remaining for `token`, below 5 minutes for git and `gh`. Also acts as git credential helper (its token covers only the repository git asked about), `gh` wrapper, validator (always on a freshly minted token) and read-only `api` client |
 | `abos-watch` | Bounded, deduplicated poll of new and closed issues/PRs, issue comments and review comments (the kinds in `ABOS_WATCH_KINDS`) across the allowlist. Skips the agent's own posts and uses one cursor per repository and event type. Follows full pages, has an overlap window for clock skew, holds items beyond the output cap for the next run, uses a run lock, and leaves all cursors unchanged unless every read succeeded. PR review summaries and reopen events are not yet covered |
 | `abos-doorbell` | Optional: pushes a pointer line to a never-merge pull request branch, so a hosted agent subscribed to PR activity wakes up; rate-capped |
 | `install.sh` | Runs the tests (on failure it prints the failing checks and missing prerequisites), then installs **copies** (not symlinks) of the tools |
 
 Security properties:
 - **By design, verified by independent code review (not by automated test):** the private key reaches `openssl` through a pipe and tokens reach `curl` through a config pipe, so neither appears in process arguments; the config file is parsed key by key, never sourced.
-- **Covered by tests:** `token` refuses to print to a terminal; directories are `0700` and file-backend secrets `0600`; the helper refuses (`quit=1`) other hosts, other owners, missing paths and dot-segment paths; the helper's token names only the requested repository with contents and metadata, and a refused mint gives `quit=1`; no askpass or human helper fallback; `api` rejects whitespace, quotes, backticks, `$`, backslashes, `..` and brackets, and reports non-2xx answers with their status; plain-http API URLs are rejected except on localhost; `validate` never reports a cached token; an App with Issues and Metadata only, including `abos-watch` with and without `ABOS_WATCH_KINDS`; import on a host without the keychain tool fails with the working options and leaves no profile; `forget` deletes the key even when offline.
+- **Covered by tests:** `token` refuses to print to a terminal; directories are `0700` and file-backend secrets `0600`; the helper refuses (`quit=1`) other hosts, other owners, missing paths and dot-segment paths; the helper's token names only the requested repository with contents and metadata, and a refused mint gives `quit=1`; no askpass or human helper fallback; `api` rejects whitespace, quotes, backticks, `$`, backslashes, `..` and brackets, and reports non-2xx answers with their status; plain-http API URLs are rejected except on localhost; `validate` never reports a cached token; the token cache is bound to the installation; `revoke` reaches tokens superseded by repeated validation; an App with Issues and Metadata only, including `abos-watch` with and without `ABOS_WATCH_KINDS`; import on a host without the keychain tool fails with the working options and leaves no profile; `forget` deletes the key even when offline.
 - **Key at rest:** with the keychain backend the key lives in the OS keychain. With `--backend file` it is stored **at rest** (base64, which is not encryption) in a `0600` file. Use the file backend only where no credential store exists, choose it explicitly (`--backend file` or `ABOS_GH_SECRET_BACKEND=file`; the tool never falls back to it on its own), and record the residual risk.
 
 ## Validation checklist (run live, record results)
@@ -203,8 +203,8 @@ Prove isolation with **non-secret canaries** (the test suite simulates a global 
 ## Evidence and limits
 
 - Offline suite, expected result `passed: N  failed: 0`:
-  - Linux, or macOS without `--keychain` (file backend; this is what CI runs): **91** checks.
-  - macOS with `tests/run_tests.sh --keychain` (the broker checks also against the keychain backend): **123** checks (91 plus 32 keychain-backend checks).
+  - Linux, or macOS without `--keychain` (file backend; this is what CI runs): **95** checks.
+  - macOS with `tests/run_tests.sh --keychain` (the broker checks also against the keychain backend): **127** checks (95 plus 32 keychain-backend checks).
   - The checks cover:
     - JWT signing verified by the mock server, caching, renewal and concurrency (one mint for six parallel callers);
     - scope denial, revocation, credential-helper isolation, scope and refusal cases, askpass fallback, TTY refusal and validation pass/fail on a fresh token;

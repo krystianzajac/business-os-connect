@@ -227,6 +227,22 @@ err="$("$TOOL" --profile t-watch api /repos/example-owner/not-installed 2>&1 >/d
 
 # ---------------------------------------------------------------- reduced App (issues and metadata only)
 echo "reduced App"
+# the token cache is bound to the installation: after the profile's installation changes, a cached token is not reused
+"$TOOL" --profile t-watch token >/dev/null
+"$TOOL" --profile t-watch set INSTALLATION_ID 999
+"$TOOL" --profile t-watch token >/dev/null 2>&1 && bad "cache reused across installations" || ok "token cache is bound to the installation id"
+out="$(H example-owner/repo-one.git 2>/dev/null)"
+[ "$out" = "quit=1" ] && ok "helper does not reuse another installation's token" || bad "helper cache across installations" "$out"
+"$TOOL" --profile t-watch set INSTALLATION_ID 4242
+# every minted token stays revocable: repeated fresh validation supersedes tokens, revoke must still reach them all
+live() { jq -r .live "$WORK/state.json"; }
+"$TOOL" --profile t-watch revoke 2>/dev/null; l0="$(live)"
+for i in 1 2 3; do "$TOOL" --profile t-watch validate >/dev/null 2>&1; done
+l1="$(live)"
+"$TOOL" --profile t-watch revoke 2>/dev/null
+[ "$l1" -ge $((l0 + 3)) ] && [ "$(live)" = "$l0" ] && ok "revoke reaches tokens superseded by repeated validation" || bad "superseded tokens left live" "before=$l0 during=$l1 after=$(live)"
+[ ! -s "$ABOS_HOME/github-app/t-watch/token-index" ] && ok "revoke empties the index after superseded tokens" || bad "index after revoke"
+
 # validate never trusts a cached token: cache one, change the App's grant, validate must show the new grant
 "$TOOL" --profile t-watch token >/dev/null; m0="$(mints)"
 printf '{"metadata":"read","issues":"write"}' > "$WORK/granted.json"

@@ -219,8 +219,10 @@ lock_release() { rm -rf "$LOCKDIR" 2>/dev/null || true; trap - EXIT; }
 
 # ---------------------------------------------------------------- token
 
-token_cache_key() { # repos perms
-  printf 'token-%s' "$(printf '%s|%s' "$1" "$2" | shasum -a 256 | cut -c1-16)"
+token_cache_key() { # repos perms ; bound to the API, App, owner and installation as well, so a profile
+  # that is re-imported or re-discovered for another installation never reuses an old token
+  printf 'token-%s' "$(printf '%s|%s|%s|%s|%s|%s' "$API_URL" "$APP_ID" "$OWNER" "$INSTALLATION_ID" "$1" "$2" \
+    | shasum -a 256 | cut -c1-16)"
 }
 
 cached_token() { # key min_ttl -> token on stdout if fresh enough
@@ -248,10 +250,24 @@ get_token() {
   [ "$API_STATUS" = "201" ] || { lock_release; die "token mint failed: HTTP $API_STATUS $(api_msg)"; }
   tok="$(printf '%s' "$API_BODY" | jq -r '.token')"
   exp="$(printf '%s' "$API_BODY" | jq -r '.expires_at | fromdateiso8601')"
+  # A still-live token under this key is superseded, not forgotten: it moves to its own entry
+  # in the revocation index, so `revoke` still reaches it. Expired superseded entries are dropped.
+  local old k c e now; now="$(date +%s)"
+  for k in $(secret_list_tokens); do
+    case "$k" in token-s-*) ;; *) continue ;; esac
+    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }
+    e="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || e=0
+    [[ "$e" =~ ^[0-9]{1,12}$ ]] && [ "$e" -gt "$now" ] || { secret_del "$k"; token_index_del "$k"; }
+  done
+  if old="$(secret_get "$key" 2>/dev/null)" && [ -n "$old" ]; then
+    k="token-s-$now-$$-$RANDOM"
+    token_index_add "$k"
+    printf '%s' "$old" | secret_put "$k"
+  fi
+  token_index_add "$key"
   printf '%s' "$API_BODY" | jq -c --argjson exp "$exp" \
       '{token, exp:$exp, expires_at, permissions, repository_selection, repositories: [.repositories[]?.name]}' \
     | secret_put "$key"
-  token_index_add "$key"
   lock_release
   printf '%s' "$tok"
 }
@@ -335,7 +351,12 @@ cmd_discover() {
   inst_json="$(printf '%s' "$API_BODY" | jq -c --arg o "$OWNER" '[.[] | select((.account.login | ascii_downcase) == ($o | ascii_downcase))] | first // empty')"
   [ -n "$inst_json" ] || die "App '$slug' is not installed on '$OWNER' yet"
   [ "$(printf '%s' "$inst_json" | jq -r '.suspended_at // empty')" = "" ] || die "installation on '$OWNER' is suspended"
-  conf_set INSTALLATION_ID "$(printf '%s' "$inst_json" | jq -r '.id')"
+  local new_inst; new_inst="$(printf '%s' "$inst_json" | jq -r '.id')"
+  if [ -n "$(secret_list_tokens)" ] && [ "$new_inst" != "${INSTALLATION_ID:-}" ]; then
+    log "installation changed (${INSTALLATION_ID:-none} -> $new_inst): revoking tokens cached for the old one"
+    ( cmd_revoke ) || true
+  fi
+  conf_set INSTALLATION_ID "$new_inst"
   conf_set BOT_LOGIN "$slug[bot]"
   # /users does not accept an app JWT; use an installation token.
   api GET "/users/$slug%5Bbot%5D" "$(get_token "" "" 300)"
