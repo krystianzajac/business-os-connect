@@ -57,3 +57,26 @@ test('check: exit 0 on the example, 1 on a bad line, 2 without a file', () => {
   const r = spawnSync(process.execPath, [tool, 'check', bad], { encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stdout, /"line": 5/);
   assert.equal(spawnSync(process.execPath, [tool, 'check']).status, 2);
 });
+
+const NOW = '2026-01-12T15:00:00Z';
+test('morning: one gentle line for answers open 3 days or more, after taps; silent when there are none', async () => {
+  const { morningLine } = await import('../tools/unseen.mjs');
+  assert.equal(morningLine(text, [], NOW), 'One answer from 3 or more days ago may not have reached you: "can we keep the old domain as a redirect?". It is under Answers you haven\'t seen, in Mission Control.', 'UA-ENG-001 is seen; UA-GTM-001 was answered 2 days 22 hours ago');
+  assert.match(morningLine(text, [], '2026-01-13T09:30:00Z'), /^2 answers from 3 or more days ago may not have reached you, the oldest "can we keep the old domain as a redirect\?"\. They are under/);
+  assert.equal(morningLine(text, [{ id: 'UA-ENG-002', answer: 'Got it', at: '2026-01-11T08:00:00.000Z' }], NOW), null, 'a tap closes it');
+  assert.equal(morningLine(text, [], '2026-01-10T09:00:00Z'), null, 'nothing is 3 days old yet');
+  assert.equal(morningLine(text, [], NOW, 7), null);
+  assert.equal(morningLine('', [], NOW), null);
+  assert.equal(morningLine(`${text}junk\n`, [{ id: 'UA-ENG-002', answer: 'Not needed', at: '2026-01-11T08:00:00.000Z' }], NOW), "Answers you haven't seen: One entry in the list could not be read.", 'a bad line is never silent');
+  const long = JSON.stringify({ ...one(), id: 'UA-ENG-009', question: `a‮${'x'.repeat(200)}` });
+  assert.match(morningLine(`${long}\n`, [], NOW), /"a x{77}\.\.\."/, 'one line of plain text, cut at 80 characters');
+});
+test('morning on the command line: prints the line, exit 0; a list that cannot be read is said and exits 1', () => {
+  const r = spawnSync(process.execPath, [tool, 'morning', file, '--now', NOW], { encoding: 'utf8' }); assert.equal(r.status, 0); assert.match(r.stdout, /^One answer from 3 or more days ago/); assert.equal(r.stdout.trim().split('\n').length, 1);
+  const quiet = spawnSync(process.execPath, [tool, 'morning', file, '--now', '2026-01-10T09:00:00Z'], { encoding: 'utf8' }); assert.equal(quiet.status, 0); assert.equal(quiet.stdout, '');
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl'); writeFileSync(taps, `${JSON.stringify({ id: 'UA-ENG-002', answer: 'Got it', at: '2026-01-11T08:00:00.000Z' })}\n`);
+  const tapped = spawnSync(process.execPath, [tool, 'morning', file, '--answers', taps, '--now', NOW], { encoding: 'utf8' }); assert.equal(tapped.status, 0); assert.equal(tapped.stdout, '');
+  const gone = spawnSync(process.execPath, [tool, 'morning', join(dir, 'missing.jsonl'), '--now', NOW], { encoding: 'utf8' }); assert.equal(gone.status, 1); assert.equal(gone.stdout, "Answers you haven't seen: the list could not be read.\n");
+  const noTaps = spawnSync(process.execPath, [tool, 'morning', file, '--answers', join(dir, 'missing.jsonl'), '--now', NOW], { encoding: 'utf8' }); assert.equal(noTaps.status, 1); assert.match(noTaps.stdout, /^One answer/); assert.match(noTaps.stderr, /may be answered already/);
+  assert.equal(spawnSync(process.execPath, [tool, 'morning', file, '--now', 'soon']).status, 2);
+});
