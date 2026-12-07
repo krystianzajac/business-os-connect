@@ -1,8 +1,8 @@
 // Unseen answers (RM-MC-012): answers an agent judges may not have reached the person who asked.
 // One record per line of a private, append-only JSONL file; a later line with the same id replaces the earlier one.
 //
-//   node tools/unseen.mjs check FILE        (exit 1 when any line is unreadable or invalid)
-//   node tools/unseen.mjs morning FILE [--answers ANSWERS.jsonl] [--now ISO] [--days N]
+//   node tools/unseen.mjs check FILE [--asker P]   (exit 1 when any line is unreadable, invalid, another asker's or a changed revision)
+//   node tools/unseen.mjs morning FILE --asker P [--channel C ...] [--answers RECEIPTS.jsonl] [--now ISO] [--days N]
 //        One gentle line for the morning summary when answers have been open N days or more (default 3); silent otherwise.
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -27,33 +27,48 @@ export function validateRecord(r) {
   return errors;
 }
 
+/** Every field but the state is the answer's one revision: a later line for an id may change only its state. */
+const FIXED = ['asker', 'asked_at', 'question', 'answer_short', 'answer_ref', 'answered_at', 'agent', 'why_logged'];
+/** The revision a receipt must name: the id and the UTC day the answer was given (the answers route's occurrence_id). */
+export const revisionOf = (r) => `${r.id}@${new Date(r.answered_at).toISOString().slice(0, 10)}`;
+
 /**
- * Reads the file's text. Returns { records, errors }: the latest valid record per id, in file order of their last line, and
- * one entry per line that could not be read or is invalid ({ line, errors }). A bad line is reported, never skipped quietly.
+ * Reads a store's text. Returns { records, errors }: the latest valid record per id, in file order of their last line, and one
+ * entry per line that could not be read or is invalid ({ line, errors }). A bad line is reported, never skipped quietly.
+ * A store holds one asker's answers: `asker` when given, else the first valid record's; a record for anybody else is an error.
+ * A later line that changes anything but the state of an id is an error, and the earlier revision stands.
  */
-export function readLog(text) {
-  const latest = new Map(); const errors = [];
+export function readLog(text, { asker } = {}) {
+  const latest = new Map(); const errors = []; let owner = asker;
   String(text).split('\n').forEach((raw, i) => {
     if (!raw.trim()) return;
     let r; try { r = JSON.parse(raw); } catch { errors.push({ line: i + 1, errors: ['not JSON'] }); return; }
     const e = validateRecord(r); if (e.length) { errors.push({ line: i + 1, errors: e }); return; }
+    if (owner === undefined) owner = r.asker;
+    if (r.asker !== owner) { errors.push({ line: i + 1, errors: [`/asker ${r.asker} is not this store's asker`] }); return; }
+    const was = latest.get(r.id); const moved = was ? FIXED.filter((k) => JSON.stringify(was[k]) !== JSON.stringify(r[k])) : [];
+    if (moved.length) { errors.push({ line: i + 1, errors: moved.map((k) => `/${k} changed: only the state of an answer may change`) }); return; }
     latest.delete(r.id); latest.set(r.id, r);
   });
   return { records: [...latest.values()], errors };
 }
 
 /**
- * Applies taps from the answers record (Mission Control's answers.jsonl rows: { id, answer, at, tapped_at? }). The latest tap
- * on an id, made after its answer was given, sets its state. Returns new records; the input is not changed.
+ * Applies receipts (Mission Control's answers.jsonl rows: { id, answer, at, tapped_at?, occurrence_id?, via?, asker? }). A receipt
+ * counts only when it is bound to the record's asker, who must be `asker` (its own `asker` field, or a `via` channel listed in
+ * `channels`, which the caller lists only for a channel that serves this asker alone), and to the answer's revision (its
+ * occurrence_id is revisionOf the record), and was made after the answer was given. The latest such receipt sets the state.
+ * Returns new records, each still valid for validateRecord; the input is not changed.
  */
-export function applyTaps(records, answers) {
+export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   const when = (a) => Date.parse(typeof a.tapped_at === 'string' ? a.tapped_at : a.at);
+  const theirs = (a) => typeof asker === 'string' && (a.asker === asker || (typeof a.via === 'string' && channels.includes(a.via)));
   const last = new Map();
   for (const a of Array.isArray(answers) ? answers : []) {
-    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Object.hasOwn(TAPS, a.answer) || !Number.isFinite(when(a))) continue;
-    const was = last.get(a.id); if (!was || when(a) >= when(was)) last.set(a.id, a);
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Object.hasOwn(TAPS, a.answer) || !Number.isFinite(when(a)) || !theirs(a)) continue;
+    const k = `${a.id} ${a.occurrence_id}`; const was = last.get(k); if (!was || when(a) >= when(was)) last.set(k, a);
   }
-  return records.map((r) => { const t = last.get(r.id); return t && when(t) >= Date.parse(r.answered_at) ? { ...r, state: TAPS[t.answer], state_by: 'tap' } : r; });
+  return records.map((r) => { const t = r.asker === asker ? last.get(`${r.id} ${revisionOf(r)}`) : null; return t && when(t) >= Date.parse(r.answered_at) ? { ...r, state: TAPS[t.answer] } : r; });
 }
 
 const DAY = 86400e3;
@@ -64,9 +79,9 @@ const said = (s) => { const t = String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/g
  * The morning summary's line about answers open for `days` days or more, after taps; null when there are none. When the file has a
  * bad line, the line says so instead of staying silent: what could not be read is never taken for an answer that was seen.
  */
-export function morningLine(text, answers, now, days = 3) {
-  const { records, errors } = readLog(text); const at = Date.parse(now);
-  const old = applyTaps(records, answers).filter((r) => r.state === 'open' && at - Date.parse(r.answered_at) >= days * DAY).sort((a, b) => Date.parse(a.answered_at) - Date.parse(b.answered_at));
+export function morningLine(text, answers, now, days = 3, { asker, channels = [] } = {}) {
+  const { records, errors } = readLog(text, { asker }); const at = Date.parse(now);
+  const old = applyTaps(records, answers, { asker, channels }).filter((r) => r.state === 'open' && at - Date.parse(r.answered_at) >= days * DAY).sort((a, b) => Date.parse(a.answered_at) - Date.parse(b.answered_at));
   const bad = errors.length ? ` ${errors.length === 1 ? 'One entry' : `${errors.length} entries`} in the list could not be read.` : '';
   if (!old.length) return bad ? `Answers you haven't seen:${bad}` : null;
   const where = "Answers you haven't seen, in Mission Control";
@@ -76,19 +91,25 @@ export function morningLine(text, answers, now, days = 3) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [cmd, file] = process.argv.slice(2);
+  const opt = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
   if (cmd === 'check' && file) {
     let text; try { text = readFileSync(file, 'utf8'); } catch (e) { console.error(`unseen: cannot read ${file} (${e.code || e.message})`); process.exit(1); }
-    const r = readLog(text); console.log(JSON.stringify({ records: r.records.length, open: r.records.filter((x) => x.state === 'open').length, errors: r.errors }, null, 2)); process.exit(r.errors.length ? 1 : 0);
+    const r = readLog(text, { asker: opt('asker') }); console.log(JSON.stringify({ records: r.records.length, open: r.records.filter((x) => x.state === 'open').length, errors: r.errors }, null, 2)); process.exit(r.errors.length ? 1 : 0);
   }
   if (cmd === 'morning' && file) {
-    const opt = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
-    const now = opt('now', new Date().toISOString()); const days = Number(opt('days', 3));
-    if (!Number.isFinite(Date.parse(now)) || !(days > 0)) { console.error('unseen: --now must be a time and --days a positive number'); process.exit(2); }
+    const now = opt('now', new Date().toISOString()); const days = Number(opt('days', 3)); const asker = opt('asker');
+    const channels = process.argv.flatMap((x, i) => (process.argv[i - 1] === '--channel' ? [x] : []));
+    if (!Number.isFinite(Date.parse(now)) || !(days > 0) || typeof asker !== 'string') { console.error('unseen: --asker is needed, --now must be a time and --days a positive number'); process.exit(2); }
     let text; try { text = readFileSync(file, 'utf8'); } catch (e) { console.log("Answers you haven't seen: the list could not be read."); console.error(`unseen: cannot read ${file} (${e.code || e.message})`); process.exit(1); }
-    let answers = []; let rc = 0;
-    if (opt('answers')) { try { answers = readFileSync(opt('answers'), 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }); } catch (e) { console.error(`unseen: cannot read the taps in ${opt('answers')} (${e.code || e.message}); some of these may be answered already`); rc = 1; } }
-    const line = morningLine(text, answers, now, days); if (line) console.log(line);
-    process.exit(rc || (readLog(text).errors.length ? 1 : 0));
+    let answers = []; let doubt = '';
+    if (opt('answers')) {
+      try { answers = readFileSync(opt('answers'), 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }); } catch (e) { answers = []; doubt = `the taps could not be read (${e.code || e.message})`; }
+      const bad = answers.filter((a) => a === null || typeof a !== 'object' || Array.isArray(a)).length; if (bad) doubt = `${bad === 1 ? 'one tap' : `${bad} taps`} could not be read`;
+    }
+    const line = morningLine(text, answers, now, days, { asker, channels });
+    if (line) console.log(doubt ? `${line} Some of your taps could not be read, so some of these may be answered already.` : line);
+    if (doubt) console.error(`unseen: ${doubt}; the line may name answers already acknowledged`);
+    process.exit(doubt || readLog(text, { asker }).errors.length ? 1 : 0);
   }
-  console.error('usage: unseen.mjs check FILE | morning FILE [--answers FILE] [--now ISO] [--days N]'); process.exit(2);
+  console.error('usage: unseen.mjs check FILE [--asker P] | morning FILE --asker P [--channel C ...] [--answers FILE] [--now ISO] [--days N]'); process.exit(2);
 }
