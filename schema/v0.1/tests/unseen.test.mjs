@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateRecord, readLog, applyTaps, TAPS } from '../tools/unseen.mjs';
+import { validateRecord, readLog, applyTaps, revisionOf, TAPS } from '../tools/unseen.mjs';
 import { tempDir } from './tmp.mjs';
 
 const file = new URL('../fixtures/unseen-answers.example.jsonl', import.meta.url).pathname;
@@ -17,7 +17,7 @@ test('the example is valid; the later line for an id replaces the earlier one', 
   assert.deepEqual(r.records.map((x) => [x.id, x.state]), [['UA-ENG-002', 'open'], ['UA-GTM-001', 'open'], ['UA-ENG-001', 'seen']]);
 });
 test('every field is required, and no other field is allowed', () => {
-  for (const k of ['id', 'asked_at', 'question', 'answer_short', 'answer_ref', 'answered_at', 'state', 'agent', 'why_logged']) { const r = one(); delete r[k]; assert.ok(validateRecord(r).length, k); }
+  for (const k of ['id', 'asker', 'asked_at', 'question', 'answer_short', 'answer_ref', 'answered_at', 'state', 'agent', 'why_logged']) { const r = one(); delete r[k]; assert.ok(validateRecord(r).length, k); }
   const r = one(); r.token = 'x'; assert.ok(validateRecord(r).length);
   for (const bad of [null, [], 'x', 5]) assert.ok(validateRecord(bad).length);
 });
@@ -42,14 +42,44 @@ test('a bad line is reported by its number, never skipped quietly', () => {
   const r = readLog(`${text}not json\n${JSON.stringify({ ...one(), state: 'closed' })}\n`);
   assert.deepEqual(r.errors.map((e) => e.line), [5, 6]); assert.equal(r.records.length, 3);
 });
+const OWNER = 'human:example-owner'; const MC = { asker: OWNER, channels: ['mission-control'] };
+const tap = (id, answer, t, o = {}) => ({ id, answer, at: t, tapped_at: t, via: 'mission-control', occurrence_id: `${id}@${{ 'UA-ENG-002': '2026-01-09', 'UA-GTM-001': '2026-01-09', 'UA-ENG-001': '2026-01-08' }[id]}`, ...o });
 test('taps set the state: only the three answers, only after the answer was given, the latest tap wins', () => {
   assert.deepEqual(TAPS, { 'Got it': 'seen', 'Ask again': 'followup', 'Not needed': 'dropped' });
   const recs = readLog(text).records;
-  const tap = (id, answer, t) => ({ id, answer, at: t, tapped_at: t });
-  const out = applyTaps(recs, [tap('UA-ENG-002', 'Ask again', '2026-01-10T08:00:00.000Z'), tap('UA-ENG-002', 'Not needed', '2026-01-10T08:05:00.000Z'), tap('UA-GTM-001', 'Got it', '2026-01-09T16:00:00.000Z'), tap('UA-GTM-001', 'Discuss', '2026-01-10T09:00:00.000Z')]);
+  const out = applyTaps(recs, [tap('UA-ENG-002', 'Ask again', '2026-01-10T08:00:00.000Z'), tap('UA-ENG-002', 'Not needed', '2026-01-10T08:05:00.000Z'), tap('UA-GTM-001', 'Got it', '2026-01-09T16:00:00.000Z'), tap('UA-GTM-001', 'Discuss', '2026-01-10T09:00:00.000Z')], MC);
   assert.deepEqual(out.map((x) => [x.id, x.state]), [['UA-ENG-002', 'dropped'], ['UA-GTM-001', 'open'], ['UA-ENG-001', 'seen']]);
   assert.equal(recs[0].state, 'open'); // the input is not changed
-  assert.deepEqual(applyTaps(recs, null).map((x) => x.state), recs.map((x) => x.state));
+  assert.deepEqual(applyTaps(recs, null, MC).map((x) => x.state), recs.map((x) => x.state));
+});
+test('every tapped record round-trips: it is valid, and appending it to the store reads back with its new state', () => {
+  const first = readLog(text).records.find((r) => r.id === 'UA-ENG-002');
+  for (const [answer, state] of Object.entries(TAPS)) {
+    const [after] = applyTaps([first], [tap('UA-ENG-002', answer, '2026-01-10T08:00:00.000Z')], MC);
+    assert.deepEqual(validateRecord(after), [], answer); assert.equal(after.state, state);
+    const back = readLog(`${text}${JSON.stringify(after)}\n`); assert.deepEqual(back.errors, []); assert.equal(back.records.find((r) => r.id === 'UA-ENG-002').state, state);
+  }
+});
+test('one asker per store: another asker\'s record is an error, and a receipt counts only when bound to the asker', () => {
+  const other = JSON.stringify({ ...one(), id: 'UA-ENG-007', asker: 'human:someone-else' });
+  assert.match(readLog(`${text}${other}\n`).errors[0].errors[0], /not this store's asker/);
+  assert.equal(readLog(text, { asker: 'human:someone-else' }).records.length, 0);
+  const recs = readLog(text).records; const got = (rows, o) => applyTaps(recs, rows, o).find((r) => r.id === 'UA-ENG-002').state;
+  const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z');
+  assert.equal(got([t], MC), 'seen');
+  assert.equal(got([t], { asker: OWNER }), 'open', 'a channel counts only when the caller lists it');
+  assert.equal(got([t], { channels: ['mission-control'] }), 'open', 'no asker, no receipt');
+  assert.equal(got([t], { asker: 'human:someone-else', channels: ['mission-control'] }), 'open', 'the record is not that asker\'s');
+  assert.equal(got([{ ...t, via: 'telegram', asker: OWNER }], { asker: OWNER }), 'seen', 'a receipt that names the asker');
+  assert.equal(got([{ ...t, via: 'telegram', asker: 'human:someone-else' }], { asker: OWNER }), 'open');
+});
+test('a receipt is bound to the answer\'s revision, and a revision never changes', () => {
+  const recs = readLog(text).records; const r = recs.find((x) => x.id === 'UA-ENG-002'); assert.equal(revisionOf(r), 'UA-ENG-002@2026-01-09');
+  for (const occ of [undefined, 'UA-ENG-002', 'UA-ENG-002@2026-01-08', 'UA-ENG-001@2026-01-09']) assert.equal(applyTaps(recs, [tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z', { occurrence_id: occ })], MC).find((x) => x.id === 'UA-ENG-002').state, 'open', String(occ));
+  for (const [k, v] of [['answer_short', 'Something else.'], ['answered_at', '2026-01-09T15:00:00Z'], ['question', 'other words'], ['answer_ref', 'elsewhere']]) {
+    const changed = JSON.stringify({ ...r, [k]: v, state: 'seen' }); const back = readLog(`${text}${changed}\n`);
+    assert.match(back.errors[0].errors.join(), new RegExp(`/${k} changed`)); assert.equal(back.records.find((x) => x.id === 'UA-ENG-002').state, 'open', 'the earlier revision stands');
+  }
 });
 test('check: exit 0 on the example, 1 on a bad line, 2 without a file', () => {
   assert.equal(spawnSync(process.execPath, [tool, 'check', file]).status, 0);
