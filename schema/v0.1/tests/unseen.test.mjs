@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateRecord, readLog, applyTaps, revisionOf, TAPS } from '../tools/unseen.mjs';
+import { validateRecord, readLog, applyTaps, revisionOf, receiptShape, isTime, RECEIPT_TIMES, TAPS } from '../tools/unseen.mjs';
 import { tempDir } from './tmp.mjs';
 
 const file = new URL('../fixtures/unseen-answers.example.jsonl', import.meta.url).pathname;
@@ -153,4 +153,14 @@ test('morning: damaged receipts are left out of the state change, and the result
     writeFileSync(taps, `${JSON.stringify({ ...t, ...o })}\n`); const r = run();
     assert.equal(r.status, 1, JSON.stringify(o)); assert.match(r.stdout, /^One answer from 3 or more days ago.*may be answered already\.\n$/, JSON.stringify(o)); assert.match(r.stderr, /one tap could not be read/);
   }
+});
+test('every time field of a receipt must be a time, or the tap is refused; at stands in only when tapped_at is absent', () => {
+  const recs = readLog(text).records; const state = (rows) => applyTaps(recs, rows, MC).find((r) => r.id === 'UA-ENG-002').state;
+  const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z');
+  const noTap = { ...t }; delete noTap.tapped_at; assert.equal(state([noTap]), 'seen', 'no tapped_at: the collection time stands in');
+  const BAD = [5, null, '', 'soon', ['2026-01-10T08:00:00.000Z'], '2026-01-10', '2026-01-10 08:00:00Z', '2026-02-30T08:00:00Z', '2026-01-10T24:00:00Z', '2026-01-10T08:00:00+0100', '2026-01-10t08:00:00z'];
+  assert.deepEqual(RECEIPT_TIMES, ['at', 'tapped_at']);
+  for (const k of RECEIPT_TIMES) for (const v of BAD) { const r = { ...t, [k]: v }; assert.equal(receiptShape(r), false, `${k}=${JSON.stringify(v)}`); assert.equal(state([r]), 'open', `${k}=${JSON.stringify(v)}`); }
+  const noAt = { ...t }; delete noAt.at; assert.equal(receiptShape(noAt), false, 'at is required'); assert.equal(state([noAt]), 'open');
+  for (const v of ['2026-01-10T08:00:00Z', '2026-01-10T09:00:00+01:00', '2024-02-29T08:00:00.5Z']) assert.equal(isTime(v), true, v);
 });
