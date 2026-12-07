@@ -2,6 +2,8 @@
 // One record per line of a private, append-only JSONL file; a later line with the same id replaces the earlier one.
 //
 //   node tools/unseen.mjs check FILE [--asker P]   (exit 1 when any line is unreadable, invalid, another asker's or a changed revision)
+//   node tools/unseen.mjs morning FILE --asker P [--channel C ...] [--answers RECEIPTS.jsonl] [--now ISO] [--days N]
+//        One gentle line for the morning summary when answers have been open N days or more (default 3); silent otherwise.
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -97,6 +99,32 @@ export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   return records.map((r) => { const t = r.asker === asker ? last.get(`${r.id} ${revisionOf(r)}`) : null; return t && when(t) >= Date.parse(r.answered_at) ? { ...r, state: TAPS[t.answer] } : r; });
 }
 
+/**
+ * A receipt line that may be about an unseen answer but cannot be used: not a JSON object, no string id, or an id starting UA- that fails
+ * receiptShape (the check applyTaps makes). Receipts of other kinds, such as card answers, are not damaged.
+ */
+export function damaged(a) {
+  if (a === null || typeof a !== 'object' || Array.isArray(a) || typeof a.id !== 'string') return true;
+  return a.id.startsWith('UA-') && !receiptShape(a); // the same check applyTaps makes, so a warned row is never applied and an applied row is never warned
+}
+const DAY = 86400e3;
+/** One line of the asker's words: no control or invisible characters, at most 80 characters. */
+const said = (s) => { const t = String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 79).trimEnd()}...` : t; };
+
+/**
+ * The morning summary's line about answers open for `days` days or more, after taps; null when there are none. When the file has a
+ * bad line, the line says so instead of staying silent: what could not be read is never taken for an answer that was seen.
+ */
+export function morningLine(text, answers, now, days = 3, { asker, channels = [] } = {}) {
+  const { records, errors } = readLog(text, { asker }); const at = Date.parse(now);
+  const old = applyTaps(records, answers, { asker, channels }).filter((r) => r.state === 'open' && at - Date.parse(r.answered_at) >= days * DAY).sort((a, b) => Date.parse(a.answered_at) - Date.parse(b.answered_at));
+  const bad = errors.length ? ` ${errors.length === 1 ? 'One entry' : `${errors.length} entries`} in the list could not be read.` : '';
+  if (!old.length) return bad ? `Answers you haven't seen:${bad}` : null;
+  const where = "Answers you haven't seen, in Mission Control";
+  const head = old.length === 1 ? `One answer from ${days} or more days ago may not have reached you: "${said(old[0].question)}". It is under ${where}.` : `${old.length} answers from ${days} or more days ago may not have reached you, the oldest "${said(old[0].question)}". They are under ${where}.`;
+  return head + bad;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [cmd, file] = process.argv.slice(2);
   const opt = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -104,5 +132,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     let text; try { text = readFileSync(file, 'utf8'); } catch (e) { console.error(`unseen: cannot read ${file} (${e.code || e.message})`); process.exit(1); }
     const r = readLog(text, { asker: opt('asker') }); console.log(JSON.stringify({ records: r.records.length, open: r.records.filter((x) => x.state === 'open').length, errors: r.errors }, null, 2)); process.exit(r.errors.length ? 1 : 0);
   }
-  console.error('usage: unseen.mjs check FILE [--asker P]'); process.exit(2);
+  if (cmd === 'morning' && file) {
+    const now = opt('now', new Date().toISOString()); const days = Number(opt('days', 3)); const asker = opt('asker');
+    const channels = process.argv.flatMap((x, i) => (process.argv[i - 1] === '--channel' ? [x] : []));
+    if (!Number.isFinite(Date.parse(now)) || !(days > 0) || typeof asker !== 'string') { console.error('unseen: --asker is needed, --now must be a time and --days a positive number'); process.exit(2); }
+    let text; try { text = readFileSync(file, 'utf8'); } catch (e) { console.log("Answers you haven't seen: the list could not be read."); console.error(`unseen: cannot read ${file} (${e.code || e.message})`); process.exit(1); }
+    let answers = []; let doubt = '';
+    if (opt('answers')) {
+      try { answers = readFileSync(opt('answers'), 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }); } catch (e) { answers = []; doubt = `the taps could not be read (${e.code || e.message})`; }
+      const bad = answers.filter(damaged).length; answers = answers.filter((a) => !damaged(a)); if (bad) doubt = `${bad === 1 ? 'one tap' : `${bad} taps`} could not be read`;
+    }
+    const line = morningLine(text, answers, now, days, { asker, channels });
+    if (line) console.log(doubt ? `${line} Some of your taps could not be read, so some of these may be answered already.` : line);
+    if (doubt) console.error(`unseen: ${doubt}; the line may name answers already acknowledged`);
+    process.exit(doubt || readLog(text, { asker }).errors.length ? 1 : 0);
+  }
+  console.error('usage: unseen.mjs check FILE [--asker P] | morning FILE --asker P [--channel C ...] [--answers FILE] [--now ISO] [--days N]'); process.exit(2);
 }

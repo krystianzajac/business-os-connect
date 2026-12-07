@@ -89,6 +89,52 @@ test('check: exit 0 on the example, 1 on a bad line, 2 without a file', () => {
   const r = spawnSync(process.execPath, [tool, 'check', bad], { encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stdout, /"line": 5/);
   assert.equal(spawnSync(process.execPath, [tool, 'check']).status, 2);
 });
+
+const NOW = '2026-01-12T15:00:00Z';
+const morningTap = (answer) => tap('UA-ENG-002', answer, '2026-01-11T08:00:00.000Z');
+test('morning: one gentle line for answers open 3 days or more, after taps; silent when there are none', async () => {
+  const { morningLine } = await import('../tools/unseen.mjs');
+  assert.equal(morningLine(text, [], NOW, 3, MC), 'One answer from 3 or more days ago may not have reached you: "can we keep the old domain as a redirect?". It is under Answers you haven\'t seen, in Mission Control.', 'UA-ENG-001 is seen; UA-GTM-001 was answered 2 days 22 hours ago');
+  assert.match(morningLine(text, [], '2026-01-13T09:30:00Z', 3, MC), /^2 answers from 3 or more days ago may not have reached you, the oldest "can we keep the old domain as a redirect\?"\. They are under/);
+  assert.equal(morningLine(text, [morningTap('Got it')], NOW, 3, MC), null, 'a bound tap closes it');
+  assert.match(morningLine(text, [morningTap('Got it')], NOW, 3, { asker: OWNER }), /^One answer/, 'a tap from a channel not listed for this asker does not');
+  assert.equal(morningLine(text, [], '2026-01-10T09:00:00Z', 3, MC), null, 'nothing is 3 days old yet');
+  assert.equal(morningLine(text, [], NOW, 7, MC), null);
+  assert.equal(morningLine('', [], NOW, 3, MC), null);
+  assert.equal(morningLine(`${text}junk\n`, [morningTap('Not needed')], NOW, 3, MC), "Answers you haven't seen: One entry in the list could not be read.", 'a bad line is never silent');
+  const long = JSON.stringify({ ...one(), id: 'UA-ENG-009', question: `a\u202e${'x'.repeat(200)}` });
+  assert.match(morningLine(`${long}\n`, [], NOW, 3, MC), /"a x{77}\.\.\."/, 'one line of plain text, cut at 80 characters');
+});
+test('morning on the command line: prints the line, exit 0; a list that cannot be read is said and exits 1', () => {
+  const run = (...a) => spawnSync(process.execPath, [tool, 'morning', ...a, '--asker', OWNER, '--channel', 'mission-control'], { encoding: 'utf8' });
+  const r = run(file, '--now', NOW); assert.equal(r.status, 0); assert.match(r.stdout, /^One answer from 3 or more days ago/); assert.equal(r.stdout.trim().split('\n').length, 1);
+  const quiet = run(file, '--now', '2026-01-10T09:00:00Z'); assert.equal(quiet.status, 0); assert.equal(quiet.stdout, '');
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl'); writeFileSync(taps, `${JSON.stringify(morningTap('Got it'))}\n`);
+  const tapped = run(file, '--answers', taps, '--now', NOW); assert.equal(tapped.status, 0); assert.equal(tapped.stdout, '');
+  const gone = run(join(dir, 'missing.jsonl'), '--now', NOW); assert.equal(gone.status, 1); assert.equal(gone.stdout, "Answers you haven't seen: the list could not be read.\n");
+  const noTaps = run(file, '--answers', join(dir, 'missing.jsonl'), '--now', NOW); assert.equal(noTaps.status, 1); assert.match(noTaps.stdout, /^One answer.*may be answered already\.$/m); assert.match(noTaps.stderr, /could not be read/);
+  assert.equal(spawnSync(process.execPath, [tool, 'morning', file, '--now', NOW]).status, 2, 'no asker');
+  assert.equal(run(file, '--now', 'soon').status, 2);
+});
+test('morning: a taps file with a damaged final entry is uncertain, said on the output, and exits 1', () => {
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl');
+  writeFileSync(taps, `${JSON.stringify(tap('UA-GTM-001', 'Got it', '2026-01-10T08:00:00.000Z'))}\n{"id":"UA-ENG-002","answer":"Got`);
+  const r = spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  assert.equal(r.status, 1); assert.match(r.stdout, /^One answer from 3 or more days ago.*Some of your taps could not be read, so some of these may be answered already\.\n$/); assert.match(r.stderr, /one tap could not be read/);
+});
+test('morning: a parseable but damaged unseen-answer receipt is uncertain; receipts of other kinds are left alone', async () => {
+  const { damaged } = await import('../tools/unseen.mjs');
+  const good = morningTap('Got it');
+  for (const ok of [good, { id: 'RR-CMT-001', answer: 'Yes', at: '2026-01-11T08:00:00.000Z' }, { id: 'RR-CMT-001/note', kind: 'note', note: 'x' }]) assert.equal(damaged(ok), false, JSON.stringify(ok));
+  const broken = [null, [], 'x', {}, { answer: 'Got it' }, { ...good, answer: undefined }, { ...good, answer: ' ' }, { ...good, at: undefined, tapped_at: undefined }, { ...good, occurrence_id: undefined }, { ...good, id: 'UA-ENG-2' }, { ...good, asker: 5 }, { ...good, occurrence_id: '' }, { ...good, asker: '' }, { ...good, occurrence_id: 'UA-ENG-002@soon' }, { ...good, answer: ['Got it'] }, { ...good, via: ['mission-control'] }];
+  const { receiptShape } = await import('../tools/unseen.mjs'); for (const b of broken.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && typeof x.id === 'string' && x.id.startsWith('UA-'))) assert.equal(receiptShape(b), false, 'one check for the warning and for applying a tap');
+  for (const b of broken) assert.equal(damaged(b), true, JSON.stringify(b));
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl');
+  const run = () => spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  writeFileSync(taps, `${JSON.stringify({ id: 'RR-CMT-001', answer: 'Yes', at: '2026-01-11T08:00:00.000Z' })}\n`); assert.equal(run().status, 0, 'a card answer is no damaged tap');
+  writeFileSync(taps, `${JSON.stringify({ id: 'UA-ENG-002', answer: 'Got it', at: '2026-01-11T08:00:00.000Z' })}\n`);
+  const r = run(); assert.equal(r.status, 1); assert.match(r.stdout, /^One answer.*may be answered already\.\n$/); assert.match(r.stderr, /one tap could not be read/);
+});
 test('a malformed receipt never changes an open answer: every field is typed before anything is looked up', () => {
   const recs = readLog(text).records; const state = (rows) => applyTaps(recs, rows, MC).find((r) => r.id === 'UA-ENG-002').state;
   const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z'); assert.equal(state([t]), 'seen');
@@ -100,6 +146,14 @@ test('the shared cases: the validator judges each as the fixture says (Mission C
   assert.ok(cases.length >= 30);
   for (const c of cases) assert.equal(validateRecord(c.record).length === 0, c.valid, c.name);
 });
+test('morning: damaged receipts are left out of the state change, and the result stays uncertain', () => {
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl'); const t = morningTap('Got it');
+  const run = () => spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  for (const o of [{ answer: ['Got it'] }, { occurrence_id: ['UA-ENG-002@2026-01-09'] }, { occurrence_id: '' }, { asker: '' }]) {
+    writeFileSync(taps, `${JSON.stringify({ ...t, ...o })}\n`); const r = run();
+    assert.equal(r.status, 1, JSON.stringify(o)); assert.match(r.stdout, /^One answer from 3 or more days ago.*may be answered already\.\n$/, JSON.stringify(o)); assert.match(r.stderr, /one tap could not be read/);
+  }
+});
 test('every time field of a receipt must be a time, or the tap is refused; at stands in only when tapped_at is absent', () => {
   const recs = readLog(text).records; const state = (rows) => applyTaps(recs, rows, MC).find((r) => r.id === 'UA-ENG-002').state;
   const t = tap('UA-ENG-002', 'Got it', '2026-01-10T08:00:00.000Z');
@@ -109,4 +163,15 @@ test('every time field of a receipt must be a time, or the tap is refused; at st
   for (const k of RECEIPT_TIMES) for (const v of BAD) { const r = { ...t, [k]: v }; assert.equal(receiptShape(r), false, `${k}=${JSON.stringify(v)}`); assert.equal(state([r]), 'open', `${k}=${JSON.stringify(v)}`); }
   const noAt = { ...t }; delete noAt.at; assert.equal(receiptShape(noAt), false, 'at is required'); assert.equal(state([noAt]), 'open');
   for (const v of ['2026-01-10T08:00:00Z', '2026-01-10T09:00:00+01:00', '2024-02-29T08:00:00.5Z']) assert.equal(isTime(v), true, v);
+});
+test('morning: a damaged tap time beside a valid collection time is uncertain, never applied, and exits 1', async () => {
+  const { damaged } = await import('../tools/unseen.mjs');
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl'); const t = morningTap('Got it');
+  const run = () => spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  for (const v of [5, null, '', ['2026-01-11T08:00:00.000Z'], 'soon', '2026-02-30T08:00:00Z', '2026-01-11 08:00:00Z']) {
+    const r0 = { ...t, at: '2026-01-11T08:00:00.000Z', tapped_at: v }; assert.equal(damaged(r0), true, JSON.stringify(v));
+    writeFileSync(taps, `${JSON.stringify(r0)}\n`); const r = run();
+    assert.equal(r.status, 1, JSON.stringify(v)); assert.match(r.stdout, /^One answer from 3 or more days ago.*may be answered already\.\n$/, `the answer stays in the line: ${JSON.stringify(v)}`); assert.match(r.stderr, /one tap could not be read/);
+  }
+  const good = { ...t }; delete good.tapped_at; writeFileSync(taps, `${JSON.stringify(good)}\n`); const ok = run(); assert.equal(ok.status, 0); assert.equal(ok.stdout, '', 'no tapped_at: the valid collection time stands in');
 });
