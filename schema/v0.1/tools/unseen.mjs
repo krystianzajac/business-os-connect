@@ -55,14 +55,17 @@ export function readLog(text, { asker } = {}) {
 
 /**
  * Applies receipts (Mission Control's answers.jsonl rows: { id, answer, at, tapped_at?, occurrence_id?, via?, asker? }). A receipt
- * counts only when it is bound to the record's asker, who must be `asker` (its own `asker` field, or a `via` channel listed in
- * `channels`, which the caller lists only for a channel that serves this asker alone), and to the answer's revision (its
+ * counts only when it is bound to the record's asker, who must be `asker`: by its own `asker` field, which always wins (any other
+ * value, or a malformed one, refuses it), or, only when it names no asker, by a `via` channel listed in `channels`, which the caller
+ * lists only for a channel that serves this asker alone; and to the answer's revision (its
  * occurrence_id is revisionOf the record), and was made after the answer was given. The latest such receipt sets the state.
  * Returns new records, each still valid for validateRecord; the input is not changed.
  */
 export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   const when = (a) => Date.parse(typeof a.tapped_at === 'string' ? a.tapped_at : a.at);
-  const theirs = (a) => typeof asker === 'string' && (a.asker === asker || (typeof a.via === 'string' && channels.includes(a.via)));
+  // An explicit asker always wins: one that names anybody else refuses the receipt, whatever its channel. A listed channel stands in only
+  // for a receipt that names no asker at all.
+  const theirs = (a) => typeof asker === 'string' && (Object.hasOwn(a, 'asker') ? a.asker === asker : typeof a.via === 'string' && channels.includes(a.via));
   const last = new Map();
   for (const a of Array.isArray(answers) ? answers : []) {
     if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !Object.hasOwn(TAPS, a.answer) || !Number.isFinite(when(a)) || !theirs(a)) continue;
@@ -71,6 +74,16 @@ export function applyTaps(records, answers, { asker, channels = [] } = {}) {
   return records.map((r) => { const t = r.asker === asker ? last.get(`${r.id} ${revisionOf(r)}`) : null; return t && when(t) >= Date.parse(r.answered_at) ? { ...r, state: TAPS[t.answer] } : r; });
 }
 
+/**
+ * A receipt line that may be about an unseen answer but cannot be used: not a JSON object, no string id, or an id starting UA- without a
+ * valid id, a non-empty answer, a time, an occurrence_id or (when present) a string asker. Receipts of other kinds are not damaged.
+ */
+export function damaged(a) {
+  if (a === null || typeof a !== 'object' || Array.isArray(a) || typeof a.id !== 'string') return true;
+  if (!a.id.startsWith('UA-')) return false;
+  const t = Date.parse(typeof a.tapped_at === 'string' ? a.tapped_at : a.at);
+  return !/^UA-[A-Z]{3}-\d{3}$/.test(a.id) || typeof a.answer !== 'string' || !a.answer.trim() || !Number.isFinite(t) || typeof a.occurrence_id !== 'string' || (Object.hasOwn(a, 'asker') && typeof a.asker !== 'string');
+}
 const DAY = 86400e3;
 /** One line of the asker's words: no control or invisible characters, at most 80 characters. */
 const said = (s) => { const t = String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 79).trimEnd()}...` : t; };
@@ -104,7 +117,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     let answers = []; let doubt = '';
     if (opt('answers')) {
       try { answers = readFileSync(opt('answers'), 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }); } catch (e) { answers = []; doubt = `the taps could not be read (${e.code || e.message})`; }
-      const bad = answers.filter((a) => a === null || typeof a !== 'object' || Array.isArray(a)).length; if (bad) doubt = `${bad === 1 ? 'one tap' : `${bad} taps`} could not be read`;
+      const bad = answers.filter(damaged).length; if (bad) doubt = `${bad === 1 ? 'one tap' : `${bad} taps`} could not be read`;
     }
     const line = morningLine(text, answers, now, days, { asker, channels });
     if (line) console.log(doubt ? `${line} Some of your taps could not be read, so some of these may be answered already.` : line);

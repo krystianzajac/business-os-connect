@@ -72,6 +72,8 @@ test('one asker per store: another asker\'s record is an error, and a receipt co
   assert.equal(got([t], { asker: 'human:someone-else', channels: ['mission-control'] }), 'open', 'the record is not that asker\'s');
   assert.equal(got([{ ...t, via: 'telegram', asker: OWNER }], { asker: OWNER }), 'seen', 'a receipt that names the asker');
   assert.equal(got([{ ...t, via: 'telegram', asker: 'human:someone-else' }], { asker: OWNER }), 'open');
+  for (const named of ['human:someone-else', null, '', 5]) assert.equal(got([{ ...t, asker: named }], MC), 'open', `an explicit asker ${JSON.stringify(named)} refuses the receipt, even on a listed channel`);
+  assert.equal(got([{ ...t, asker: OWNER }], MC), 'seen', 'the same asker on a listed channel counts');
 });
 test('a receipt is bound to the answer\'s revision, and a revision never changes', () => {
   const recs = readLog(text).records; const r = recs.find((x) => x.id === 'UA-ENG-002'); assert.equal(revisionOf(r), 'UA-ENG-002@2026-01-09');
@@ -119,4 +121,16 @@ test('morning: a taps file with a damaged final entry is uncertain, said on the 
   writeFileSync(taps, `${JSON.stringify(tap('UA-GTM-001', 'Got it', '2026-01-10T08:00:00.000Z'))}\n{"id":"UA-ENG-002","answer":"Got`);
   const r = spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
   assert.equal(r.status, 1); assert.match(r.stdout, /^One answer from 3 or more days ago.*Some of your taps could not be read, so some of these may be answered already\.\n$/); assert.match(r.stderr, /one tap could not be read/);
+});
+test('morning: a parseable but damaged unseen-answer receipt is uncertain; receipts of other kinds are left alone', async () => {
+  const { damaged } = await import('../tools/unseen.mjs');
+  const good = morningTap('Got it');
+  for (const ok of [good, { id: 'RR-CMT-001', answer: 'Yes', at: '2026-01-11T08:00:00.000Z' }, { id: 'RR-CMT-001/note', kind: 'note', note: 'x' }]) assert.equal(damaged(ok), false, JSON.stringify(ok));
+  const broken = [null, [], 'x', {}, { answer: 'Got it' }, { ...good, answer: undefined }, { ...good, answer: ' ' }, { ...good, at: undefined, tapped_at: undefined }, { ...good, occurrence_id: undefined }, { ...good, id: 'UA-ENG-2' }, { ...good, asker: 5 }];
+  for (const b of broken) assert.equal(damaged(b), true, JSON.stringify(b));
+  const dir = tempDir('morning-'); const taps = join(dir, 'answers.jsonl');
+  const run = () => spawnSync(process.execPath, [tool, 'morning', file, '--asker', OWNER, '--channel', 'mission-control', '--answers', taps, '--now', NOW], { encoding: 'utf8' });
+  writeFileSync(taps, `${JSON.stringify({ id: 'RR-CMT-001', answer: 'Yes', at: '2026-01-11T08:00:00.000Z' })}\n`); assert.equal(run().status, 0, 'a card answer is no damaged tap');
+  writeFileSync(taps, `${JSON.stringify({ id: 'UA-ENG-002', answer: 'Got it', at: '2026-01-11T08:00:00.000Z' })}\n`);
+  const r = run(); assert.equal(r.status, 1); assert.match(r.stdout, /^One answer.*may be answered already\.\n$/); assert.match(r.stderr, /one tap could not be read/);
 });
