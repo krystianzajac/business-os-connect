@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/unseen-answer.schema.json",
+  "title": "Unseen answer (candidate v0.1, roadmap RM-MC-012)",
+  "description": "One answer an agent judges may not have reached the person who asked. One JSON object per line of a private, append-only file (for example ~/.ai-business-os/state/unseen-answers.jsonl); a later line with the same id replaces the earlier one. Information only: it grants no authority, and a tap on it is never an approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "asked_at", "question", "answer_short", "answer_ref", "answered_at", "state", "agent", "why_logged"],
+  "properties": {
+    "id": { "description": "UA, three capital letters for the agent, three digits. The same shape as a card id, so Mission Control's answer route takes a tap on it unchanged.", "type": "string", "pattern": "^UA-[A-Z]{3}-\\d{3}$" },
+    "asked_at": { "type": "string", "format": "date-time" },
+    "question": { "description": "The asker's own words, not a summary. Untrusted text: render it literally.", "type": "string", "minLength": 1, "maxLength": 500 },
+    "answer_short": { "description": "The answer in at most 3 lines. Untrusted text: render it literally.", "type": "string", "minLength": 1, "maxLength": 400, "pattern": "^[^\\n\\r]*(\\n[^\\n\\r]*){0,2}$" },
+    "answer_ref": { "description": "Where the whole answer is: a link, or a place and time the asker can find (for example a chat and its time).", "type": "string", "minLength": 1, "maxLength": 300 },
+    "answered_at": { "type": "string", "format": "date-time" },
+    "state": { "description": "open: not yet seen. seen: the asker took it in (Got it, or a reaction to it). followup: the asker wants it again (Ask again). dropped: no longer needed (Not needed).", "enum": ["open", "seen", "followup", "dropped"] },
+    "agent": { "$ref": "vocabulary.schema.json#/$defs/principalId" },
+    "why_logged": { "description": "Why the agent judged it may not have landed: a slow answer, the asker moved on or went quiet, a long or buried answer, a busy stretch.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["slow", "moved_on", "long", "busy"] } }
+  }
+}
