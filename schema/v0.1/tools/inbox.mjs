@@ -1,7 +1,7 @@
 // Agent inbox: "what structured requests are waiting for me?" Pure function over a source snapshot.
 // Same trust rules as the alpha slice: attribution needs login AND stable user id in the directory.
 //
-//   node tools/inbox.mjs SNAPSHOT.json --principal agent:x [--directory DIR.json] [--lead agent:y] [--json [--untrusted]]
+//   node tools/inbox.mjs SNAPSHOT.json --principal agent:x --directory DIR.json [--lead agent:y] [--json [--untrusted]]
 // DIR.json is what `directory.mjs alpha` prints: { principals: { id: [ { login, user_id, verified_at } ] }, holders: [...] }.
 // Exit 3 if the source is stale.
 import { readFileSync, realpathSync } from 'node:fs';
@@ -133,14 +133,14 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   // My own reply that was edited, predates my account's verification, or is not one final block, ends nothing, but the request it names was seen: it starts nothing either.
   const started = (p) => repliesFor(p).some((r) => meant(p, r) !== 'other') || loose.some((r) => (r.env.in_reply_to || []).includes(p.env.message_id) && r.env.to.includes(p.env.from) && later(r.rec, p.rec) === true);
   const reused = [...byId].filter(([, g]) => new Set(g.map((p) => p.same)).size > 1 && g.some(({ env }) => env.to.includes(principal)))
-    .map(([message_id, g]) => ({ message_id, posts: g.map(({ rec, attribution }) => ({ author: authorOf(rec), attribution, created_at: rec.created_at, url: rec.html_url || rec.issue_url || null })) }));
+    .map(([message_id, g]) => ({ message_id, posts: g.map(({ rec, attribution }) => ({ author: authorOf(rec), attribution, created_at: rec.created_at, url: rec.html_url || null })) }));
   const t = Date.parse(now);
   // Only a verified sender makes an item or an unread outcome. Anything else is a notice, with none of its words.
   const sure = parsed.filter((p) => p.attribution === 'verified');
   const pending = sure.filter((p) => p.env.to.includes(principal) && awaits(p.env) && !ended(p))
     .map((p) => ({ started: started(p), ...p })).map(({ started, env, rec, attribution }) => ({ started, expires_at: env.expires_at,
       message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, due: env.due ?? null,
-      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || rec.issue_url || null, attribution,
+      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || null, attribution,
     }));
   // Replied to but not finished: in progress, which starts nothing.
   const row = ({ started, expires_at, ...rest }) => rest;
@@ -151,12 +151,12 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   const items = waiting.filter(may); const no_wake = waiting.filter((i) => !may(i)); const in_progress = pending.filter((p) => p.started).map(row);
   // An outcome that expects no reply is still unread until its recipient acknowledges it (a verified reply naming its id).
   const unread = sure.filter((p) => p.env.to.includes(principal) && !QUIET.includes(p.env.type) && !awaits(p.env) && !repliesFor(p).some((r) => meant(p, r) === 'this'))
-    .map(({ env, rec, attribution }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || rec.issue_url || null, attribution }))
+    .map(({ env, rec, attribution }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution }))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   // An edited one is shown whatever it says now, until a reply newer than the edit.
   const after = ({ env, rec }) => answered(env.message_id, rec, env.from) && (!edited(rec) || repliesTo(env.message_id, rec, env.from).some((r) => Date.parse(r.rec.created_at) > Date.parse(rec.updated_at)));
   const unverified = parsed.filter((p) => p.attribution !== 'verified' && p.env.to.includes(principal) && (edited(p.rec) || awaits(p.env) || !QUIET.includes(p.env.type)) && !after(p))
-    .map(({ rec, attribution }) => ({ author: authorOf(rec), reason: attribution, url: rec.html_url || rec.issue_url || null, created_at: rec.created_at }));
+    .map(({ rec, attribution }) => ({ author: authorOf(rec), reason: attribution, url: rec.html_url || null, created_at: rec.created_at }));
   // A body nobody can decode names no recipient, so the lead is told, or everyone when no lead is set. Only that comment is affected.
   if (!lead || lead === principal) for (const rec of list || []) if (rec && rec.body_unreadable === true && rec.user && typeof rec.user === 'object') unverified.push({ author: authorOf(rec), reason: 'body cannot be read', url: rec.html_url || null, created_at: rec.created_at });
   const dueKey = (i) => (i.due ? Date.parse(i.due) : Infinity);
@@ -164,7 +164,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   // A notice goes to the recipients the block names, if the directory knows any; otherwise to the lead, or to everyone when no lead is set.
   const known = (p) => Object.hasOwn(principals, p); const noticed = new Set(); const unreadable = [];
   for (const rec of records) {
-    const url = rec.html_url || rec.issue_url || null; const key = url ?? rec; if (noticed.has(key)) continue;
+    const url = rec.html_url || null; const key = url ?? rec; if (noticed.has(key)) continue;
     const mine = unreadableIn(rec.body).filter(({ to, id }) => { const named = to.filter(known); return (named.length ? named.includes(principal) : !lead || lead === principal) && !(id && answered(id, rec)); });
     if (!mine.length) continue;
     noticed.add(key);
@@ -180,9 +180,9 @@ if (isMain) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const principal = opt('principal'); const file = argv[0];
-  if (!file || file.startsWith('--') || !principal) { console.error('usage: inbox.mjs SNAPSHOT.json --principal agent:x [--directory DIR.json] [--json]'); process.exit(2); }
+  if (!file || file.startsWith('--') || !principal || !opt('directory')) { console.error('usage: inbox.mjs SNAPSHOT.json --principal agent:x --directory DIR.json [--json]'); process.exit(2); }
   const snapshot = JSON.parse(readFileSync(file, 'utf8'));
-  const directory = opt('directory') ? JSON.parse(readFileSync(opt('directory'), 'utf8')) : { principals: {} };
+  const directory = JSON.parse(readFileSync(opt('directory'), 'utf8'));
   if (!(directory.wake_from && Object.hasOwn(directory.wake_from, principal))) { console.error(`inbox.mjs: the directory has no wake.from list for ${principal}: add one to its entry (an empty list means nobody may wake it). There is no default sender.`); process.exit(2); }
   const r = inbox(snapshot, { principal, directory, lead: opt('lead'), now: opt('now') || new Date().toISOString() });
   // A program that reads the JSON gets words only from senders who may wake it, and counts of everything else, unless it asks.

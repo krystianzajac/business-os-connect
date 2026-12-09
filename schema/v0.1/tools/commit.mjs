@@ -5,6 +5,8 @@
 //        --responsibilities FILE --occurrences FILE [--evidence TEXT] [--now ISO]
 // Prints the two records as JSON. Exit 1 and write nothing when either record is invalid.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isInstant } from '../lib/instant.js';
+import { withLock } from '../lib/lock.js';
 import { pathToFileURL } from 'node:url';
 import { validateResponsibility, validateOccurrence, occurrenceId, isOpen } from './schedule.mjs';
 
@@ -14,18 +16,24 @@ const EVIDENCE = {
   promise: 'Promised action done, with a checkable reference',
 };
 const readList = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []);
-const writeJson = (f, v) => { writeFileSync(`${f}.tmp`, `${JSON.stringify(v, null, 2)}\n`); renameSync(`${f}.tmp`, f); };
+const writeJson = (f, v) => { const tmp = `${f}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify(v, null, 2)}\n`, { flag: 'wx' }); renameSync(tmp, f); };
 
 /**
  * Append a one-off responsibility (rule one_off) and its scheduled occurrence to files.responsibilities and
  * files.occurrences. Both are validated first; on any error nothing is written and an Error with .errors is thrown.
+ * Declared limit: the two files are replaced one after the other, so a crash between the two leaves the responsibility alone.
  */
-export function registerCommitment({ title, owner, due_at, kind, ref, evidence_expected }, files, now = new Date().toISOString()) {
+export function registerCommitment(fields, files, now = new Date().toISOString()) {
+  // Read, number and write under one lock on the responsibilities file, so two callers never take the same id or lose a record.
+  return withLock(files.responsibilities, () => register(fields, files, now));
+}
+function register({ title, owner, due_at, kind, ref, evidence_expected }, files, now) {
+  if (!isInstant(now)) throw Object.assign(new Error('commitment refused: /now must be an RFC 3339 time'), { errors: ['/now must be an RFC 3339 time'] });
   const rs = readList(files.responsibilities); const os = readList(files.occurrences);
   const used = new Set(rs.map((r) => r && r.id));
   let n = 1; while (used.has(`RR-CMT-${String(n).padStart(3, '0')}`)) n++;
   const id = `RR-CMT-${String(n).padStart(3, '0')}`;
-  const due = Number.isFinite(Date.parse(due_at)) ? new Date(due_at).toISOString() : String(due_at);
+  const due = isInstant(due_at) ? new Date(due_at).toISOString() : String(due_at);
   const date = due.slice(0, 10);
   const responsibility = {
     id, title, function: 'operations', owner, entity: 'internal', jurisdiction: 'unknown', timezone: 'UTC', source: `commitment:${ref}`,
@@ -39,7 +47,7 @@ export function registerCommitment({ title, owner, due_at, kind, ref, evidence_e
   };
   const errors = [];
   if (n > 999) errors.push('/id no free RR-CMT number');
-  if (!Number.isFinite(Date.parse(due_at))) errors.push('/due_at must be a date-time');
+  if (!isInstant(due_at)) errors.push('/due_at must be an RFC 3339 time such as 2026-01-10T17:00:00Z');
   errors.push(...validateResponsibility(responsibility).errors.map((e) => `responsibility ${e}`));
   errors.push(...validateOccurrence(occurrence).errors.map((e) => `occurrence ${e}`));
   if (errors.length) throw Object.assign(new Error(`commitment refused: ${errors.join('; ')}`), { errors });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './tmp.mjs';
 import { extract, validate } from '../tools/envelope.mjs';
@@ -59,4 +59,56 @@ test('refuses to run without a configured owner (no hard-coded default)', () => 
   const env = { ...process.env, ABOS_HOME: h }; delete env.ABOS_POST_OWNER;
   const r = spawnSync('bash', [tool, 'example-repo', '3', '--from', 'agent:example-lead', '--id', 'EX-OUT-10', '--to', R, '--type', 'STATUS', '--text', t, '--dry-run'], { encoding: 'utf8', env });
   assert.notEqual(r.status, 0); assert.match(r.stderr, /owner/);
+});
+
+// ---- posting (no --dry-run) through a stand-in broker that records each call: never twice, never unchecked text
+function live(home, { args = [], brokerBody = 'echo "https://example.invalid/c/1"', textFile, extraEnv = {} } = {}) {
+  const h = home || tempDir('outbox-live-');
+  const broker = join(h, 'broker'); writeFileSync(broker, `#!/bin/bash\necho "$*" >> ${JSON.stringify(join(h, 'calls'))}\n${brokerBody}\n`); chmodSync(broker, 0o755);
+  const text = textFile || join(h, 't.md'); if (!textFile) writeFileSync(text, 'A plain summary line.\n');
+  const argv = [tool, 'example-repo', '3', '--from', 'agent:example-lead', '--id', 'EX-OUT-20', '--to', R, '--type', 'STATUS', '--text', text, ...args];
+  return { argv, h, opts: { encoding: 'utf8', env: { ...process.env, ABOS_HOME: h, ABOS_POST_OWNER: 'example-owner', ABOS_GH_BROKER: broker, ...extraEnv } } };
+}
+const run = (x) => { const r = spawnSync('bash', x.argv, x.opts); return { ...r, calls: existsSync(join(x.h, 'calls')) ? readFileSync(join(x.h, 'calls'), 'utf8').trim().split('\n') : [] }; };
+
+test('posts once and records the message in the outbox', () => {
+  const x = live(); const r = run(x);
+  assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'https://example.invalid/c/1\n'); assert.equal(r.calls.length, 1);
+  assert.match(r.calls[0], /^gh issue comment 3 --repo example-owner\/example-repo --body-file /);
+  assert.equal(JSON.parse(readFileSync(join(x.h, 'state', 'outbox.jsonl'), 'utf8')).message_id, 'EX-OUT-20');
+  const again = run(x); assert.equal(again.status, 2); assert.match(again.stderr, /already sent/); assert.equal(again.calls.length, 1);
+});
+test('B1: an outbox with a damaged line refuses to post (fail closed)', () => {
+  const x = live(); mkdirSync(join(x.h, 'state'));
+  writeFileSync(join(x.h, 'state', 'outbox.jsonl'), `${JSON.stringify({ message_id: 'EX-OUT-20' })}\nnot json\n`);
+  const r = run(x); assert.equal(r.status, 2); assert.match(r.stderr, /cannot be read whole/); assert.deepEqual(r.calls, []);
+});
+test('B2: two senders of one id at once post it once', async () => {
+  const x = live(undefined, { brokerBody: 'sleep 1; echo "https://example.invalid/c/1"' });
+  const one = () => new Promise((ok) => { const c = spawn('bash', x.argv, { env: x.opts.env }); c.on('exit', (code) => ok(code)); });
+  const codes = await Promise.all([one(), one()]);
+  assert.deepEqual(codes.sort(), [0, 2]); assert.equal(readFileSync(join(x.h, 'calls'), 'utf8').trim().split('\n').length, 1);
+});
+test('B2/B3: a failed or uncertain post is tried once, with no second command, and a retry is refused', () => {
+  const x = live(undefined, { brokerBody: 'exit 1' });
+  const r = run(x); assert.equal(r.status, 1); assert.equal(r.calls.length, 1); assert.match(r.calls[0], /^gh issue comment /); assert.match(r.stderr, /stays reserved/);
+  const again = run(x); assert.equal(again.status, 2); assert.match(again.stderr, /already attempted/); assert.equal(again.calls.length, 1);
+});
+test('B4: text that is a symbolic link is refused', () => {
+  const h = tempDir('outbox-live-'); writeFileSync(join(h, 'real.md'), 'A plain line.\n'); symlinkSync(join(h, 'real.md'), join(h, 'link.md'));
+  const r = run(live(h, { textFile: join(h, 'link.md') })); assert.equal(r.status, 2); assert.match(r.stderr, /symbolic link/); assert.deepEqual(r.calls, []);
+});
+test('B4: the text posted is the text checked, even when the file changes after the check', () => {
+  const h = tempDir('outbox-live-'); const text = join(h, 't.md'); writeFileSync(text, 'A plain line.\n');
+  // A stand-in envelope tool: the real one, and after it checks the text, the file changes.
+  const real = new URL('../tools/envelope.mjs', import.meta.url).pathname; const wrap = join(h, 'env.mjs');
+  writeFileSync(wrap, `import { spawnSync } from 'node:child_process'; import { appendFileSync } from 'node:fs'; const a = process.argv.slice(2); const r = spawnSync(process.execPath, [${JSON.stringify(real)}, ...a], { encoding: 'utf8' }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); if (a[0] === 'text') appendFileSync(${JSON.stringify(text)}, 'CHANGED \\u2014 after the check\\n'); process.exit(r.status);`);
+  const x = live(h, { textFile: text, args: ['--dry-run'], extraEnv: { ABOS_ENVELOPE_TOOL: wrap } }); const r = run(x);
+  assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stdout, /CHANGED/); assert.match(r.stdout, /^A plain line\.\n\n\n<!-- connect-envelope/);
+});
+test('B5: an owner that is not an account name is refused', () => {
+  for (const owner of ['example/../evil', 'a b', 'x;y']) { const x = live(); x.opts.env.ABOS_POST_OWNER = owner; const r = run(x); assert.equal(r.status, 2, owner); assert.match(r.stderr, /owner must be/); assert.deepEqual(r.calls, []); }
+});
+test('B6: an option with no value is a usage error (exit 2)', () => {
+  for (const opt of ['--id', '--text', '--from']) { const h = tempDir('outbox-'); const r = spawnSync('bash', [tool, 'example-repo', '3', opt], { encoding: 'utf8', env: { ...process.env, ABOS_HOME: h, ABOS_POST_OWNER: 'example-owner' } }); assert.equal(r.status, 2, opt); assert.match(r.stderr, /needs a value/); }
 });

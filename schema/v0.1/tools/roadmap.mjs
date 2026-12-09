@@ -9,10 +9,11 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isInstant } from '../lib/instant.js';
 import { ROADMAP_FIELDS, namedFields, droppedFields, NOT_ALLOWED } from './named-fields.mjs';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
@@ -43,7 +44,8 @@ function droppedRecorded(it) {
 /** Exceptions from the records alone. level 'action' needs a human; 'note' is information. */
 export function checkRoadmap(doc, now = new Date().toISOString()) {
   const today = new Date(now).toISOString().slice(0, 10);
-  const items = Array.isArray(doc && doc.items) ? doc.items : [];
+  // An item that is not an object is a validation error (validateRoadmap); it has no exceptions of its own.
+  const items = (Array.isArray(doc && doc.items) ? doc.items : []).filter((it) => it !== null && typeof it === 'object');
   const ids = new Set(items.map((i) => i.id));
   const out = [];
   const add = (it, kind, level, detail) => out.push({ id: it.id, kind, level, detail });
@@ -57,7 +59,7 @@ export function checkRoadmap(doc, now = new Date().toISOString()) {
     for (const h of rowsOf(it.history)) {
       if (/^baseline(\.|$)/.test(h.field) && blank(h.decision)) add(it, 'baseline_changed_without_decision', 'action', `baseline changed at ${h.at} without a decision reference`);
     }
-    for (const d of it.dependencies || []) if (!ids.has(d)) add(it, 'dangling_dependency', 'action', `depends on unknown item ${d}`);
+    for (const d of Array.isArray(it.dependencies) ? it.dependencies : []) if (!ids.has(d)) add(it, 'dangling_dependency', 'action', `depends on unknown item ${d}`);
     if (it.status === 'done' && !it.actual) add(it, 'done_without_actual', 'action', 'done needs an actual date');
     if (it.status === 'in_progress' && !(it.work_refs && it.work_refs.length)) add(it, 'no_work_refs_for_in_progress', 'action', 'in progress needs a pointer to the authoritative work record');
   }
@@ -92,6 +94,7 @@ export function migrateRoadmap(doc, { by, at = new Date().toISOString() } = {}) 
   const out = structuredClone(doc); const changes = []; const items = Array.isArray(out.items) ? out.items : []; const wasMissed = new Set();
   for (const it of items) {
     if (it.status === 'missed') {
+      if (it.history !== undefined && !Array.isArray(it.history)) throw new Error(`${it.id}: history is not a list, so migrate would lose it; repair it first`);
       it.status = 'in_progress'; wasMissed.add(it);
       it.history = [...(Array.isArray(it.history) ? it.history : []), { at, field: 'status', from: 'missed', to: 'in_progress', by, reason: 'No deadlines: missed is retired, the item stays in the backlog' }];
       changes.push({ id: it.id, change: 'missed -> in_progress' });
@@ -116,9 +119,10 @@ if (isMain) {
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const [cmd, file] = argv;
   if (!['check', 'migrate'].includes(cmd) || !file || file.startsWith('--')) { console.error('usage: roadmap.mjs check ROADMAP.json [--now ISO] [--json] | migrate ROADMAP.json --by PRINCIPAL [--now ISO]'); process.exit(2); }
+  if (opt('now') !== undefined && !isInstant(opt('now'))) { console.error('roadmap.mjs: --now must be an RFC 3339 time such as 2026-01-10T12:00:00Z'); process.exit(2); }
   const doc = JSON.parse(readFileSync(file, 'utf8'));
   if (cmd === 'migrate') {
-    const m = migrateRoadmap(doc, { by: opt('by'), at: opt('now') || new Date().toISOString() });
+    let m; try { m = migrateRoadmap(doc, { by: opt('by'), at: opt('now') || new Date().toISOString() }); } catch (e) { console.error(`roadmap.mjs: ${e.message}`); process.exit(2); }
     for (const c of m.changes) console.error(`${c.id} ${c.change}`);
     console.log(JSON.stringify(m.doc, null, 2));
     process.exit(validateRoadmap(m.doc).valid ? 0 : 1);
@@ -126,7 +130,7 @@ if (isMain) {
   const v = validateRoadmap(doc);
   const ex = checkRoadmap(doc, opt('now') || new Date().toISOString());
   const action = v.errors.length + ex.filter((e) => e.level === 'action').length;
-  if (argv.includes('--json')) console.log(JSON.stringify({ valid: v.valid, errors: v.errors, exceptions: ex, views: views(doc) }, null, 2));
+  if (argv.includes('--json')) console.log(JSON.stringify({ valid: v.valid, errors: v.errors, exceptions: ex, views: v.valid ? views(doc) : {} }, null, 2));
   else {
     for (const e of v.errors) console.log(`INVALID ${e}`);
     for (const e of ex) console.log(`${e.level === 'action' ? 'EXCEPTION' : 'note'} ${e.id} ${e.kind} ${e.detail}`);
