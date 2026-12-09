@@ -93,6 +93,9 @@ test('B2/B3: a failed or uncertain post is tried once, with no second command, a
   const x = live(undefined, { brokerBody: 'exit 1' });
   const r = run(x); assert.equal(r.status, 1); assert.equal(r.calls.length, 1); assert.match(r.calls[0], /^gh issue comment /); assert.match(r.stderr, /stays reserved/);
   const again = run(x); assert.equal(again.status, 2); assert.match(again.stderr, /already attempted/); assert.equal(again.calls.length, 1);
+  // Both messages name the exact pending file and say to check the thread for the id before deleting it.
+  const file = join(x.h, 'state', 'outbox.pending', 'EX-OUT-20');
+  for (const m of [r.stderr, again.stderr]) { assert.ok(m.includes(`pending file ${file}`), m); assert.ok(m.includes(`check the thread for message_id EX-OUT-20; only if it is not there, delete ${file} and retry`), m); }
 });
 test('B4: text that is a symbolic link is refused', () => {
   const h = tempDir('outbox-live-'); writeFileSync(join(h, 'real.md'), 'A plain line.\n'); symlinkSync(join(h, 'real.md'), join(h, 'link.md'));
