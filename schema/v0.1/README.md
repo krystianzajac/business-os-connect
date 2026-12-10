@@ -12,7 +12,7 @@ node tools/envelope.mjs render  fixtures/valid/result-with-evidence.json   # blo
 
 One offline entry point: `npm run alpha:fixture`. It runs `tools/alpha.mjs` on synthetic inputs with a fixed clock: an authoritative source snapshot, then envelope extraction and validation, then sender attribution against a verified directory (login **and** stable user ID; a transport mapped to more than one principal is never attributable), then first-seen and freshness checks using the source's original `created_at` (edits never refresh age), then bounded information-only handling, then a static private projection (status and source link only, never bodies). Fixture output is labelled **replay**. A stale or unreadable source shows no verified rows. Live use: `tools/snapshot-github.sh OWNER/REPO NUMBER [COMMENT_ID]` produces a private snapshot (never commit it).
 
-This slice does not test or qualify real-world dispatch, Cookbooks or Mission Control as products. It shows their behaviours inside one integrated, information-only test.
+This slice does not test or qualify real-world dispatch or Cookbooks as products. It shows their behaviours inside one integrated, information-only test.
 
 ## Outbox (roadmap BC-2)
 
@@ -93,7 +93,7 @@ An agent that answers a non-trivial question and judges the answer may not have 
 
 ## Agent heartbeats (RM-MC-013)
 
-Is every agent alive and well? Each business runs its own Mission Control; Business OS ships the software and never logs in to a business's machine. So each agent's status is **pushed** to that business's own Mission Control by the business's own doctor (or, for an agent with no doctor, by the agent's own scheduled job), every **5 minutes**. Where it goes is configuration of that deployment; nothing here names an instance.
+Is every agent alive and well? Each business runs its own receiver, such as Mission Control (a separate commercial product); Business OS never logs in to a business's machine. So each agent's status is **pushed** to that business's own receiver by the business's own doctor (or, for an agent with no doctor, by the agent's own scheduled job), every **5 minutes**. Where it goes is configuration of that deployment; nothing here names an instance.
 
 `schemas/heartbeat.schema.json` defines the record: `agent` (principal id), `team`, `kind` (`hermes`, `claude-code`, `codex`, `evals`, `other`), `status` (`ok`, `degraded`, `down`), `canary` (`result` `pass`, `fail` or `not_run`, and `checked_at`), `last_ok_at`, `issue`, `sent_at` and `key_ref`. The canary is a real round-trip through the human-facing service (for Hermes, a real prompt through the proxy and back), never a port or process check: recovered means the human-facing service works. A canary may run less often than the heartbeat (for example every 15 minutes, to spare the subscription); `checked_at` says when it last ran. `status` `ok` needs a passed canary and `issue` null; otherwise `issue` is one **diagnostic code** from a finite list (`sign_in_expired`, `model_error`, `proxy_blocked`, `no_reply`, `wrong_reply`, `slow_reply`, `not_running`, `crash_loop`, `gateway_down`, `canary_not_run`, `resources_low`, `other`). A sender never supplies text: the receiver shows its own words for each code (`ISSUE_TEXT`), so nothing the sender wrote is stored, shown or forwarded beyond ids, codes and times. Example: `fixtures/heartbeats.example.jsonl` (synthetic).
 
