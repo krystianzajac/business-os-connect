@@ -43,9 +43,11 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mkte
 # The text is read once: the copy is what is checked and what is posted.
 cat -- "$text" > "$W/text" || die "cannot read --text $text"
 if LC_ALL=C grep -q -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' "$W/text"; then die "text contains an en or em dash"; fi
-# An outbox that cannot be read whole cannot show the id is unsent, so nothing is posted until it is repaired.
-if [ -f "$OUTBOX" ]; then
-  sent=$(jq -r --arg id "$id" 'select(.message_id == $id) | "sent"' "$OUTBOX" 2>/dev/null) || die "outbox $OUTBOX cannot be read whole; not posted (repair it first)"
+# An outbox that cannot be read whole cannot show the id is unsent, so nothing is posted until it is repaired. It is a regular
+# file (not a link) or absent, and every non-blank line is one complete JSON object.
+if [ -e "$OUTBOX" ] || [ -L "$OUTBOX" ]; then
+  [ -f "$OUTBOX" ] && [ ! -L "$OUTBOX" ] || die "outbox $OUTBOX is not a regular file; not posted (repair it first)"
+  sent=$(jq -Rr --arg id "$id" 'select(test("\\S")) | (try fromjson catch error("line")) | if type == "object" then . else error("line") end | select(.message_id == $id) | "sent"' "$OUTBOX" 2>/dev/null) || die "outbox $OUTBOX cannot be read whole; not posted (repair it first)"
   [ -z "$sent" ] || die "message_id $id was already sent (retries must not re-post)"
 fi
 

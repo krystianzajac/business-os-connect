@@ -115,3 +115,20 @@ test('B5: an owner that is not an account name is refused', () => {
 test('B6: an option with no value is a usage error (exit 2)', () => {
   for (const opt of ['--id', '--text', '--from']) { const h = tempDir('outbox-'); const r = spawnSync('bash', [tool, 'example-repo', '3', opt], { encoding: 'utf8', env: { ...process.env, ABOS_HOME: h, ABOS_POST_OWNER: 'example-owner' } }); assert.equal(r.status, 2, opt); assert.match(r.stderr, /needs a value/); }
 });
+test('review round 2: an outbox that is not a regular file, or not one JSON object per line, refuses before any post', () => {
+  const cases = {
+    directory: (o) => mkdirSync(o),
+    link: (o) => { writeFileSync(`${o}.real`, ''); symlinkSync(`${o}.real`, o); },
+    'pretty-printed object': (o) => writeFileSync(o, JSON.stringify({ message_id: 'EX-OUT-1' }, null, 2) + '\n'),
+    'a number': (o) => writeFileSync(o, '5\n'),
+    'an array': (o) => writeFileSync(o, '[]\n'),
+    'two objects on one line': (o) => writeFileSync(o, '{"message_id":"EX-OUT-1"} {"message_id":"EX-OUT-2"}\n'),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const x = live(); mkdirSync(join(x.h, 'state')); make(join(x.h, 'state', 'outbox.jsonl'));
+    const r = run(x); assert.equal(r.status, 2, `${name}: ${r.stderr}`); assert.match(r.stderr, /outbox .* (is not a regular file|cannot be read whole)/, name); assert.deepEqual(r.calls, [], name);
+    assert.equal(existsSync(join(x.h, 'state', 'outbox.pending', 'EX-OUT-20')), false, name);
+  }
+  const ok = live(); mkdirSync(join(ok.h, 'state')); writeFileSync(join(ok.h, 'state', 'outbox.jsonl'), '{"message_id":"EX-OUT-1"}\n\n  \n');
+  const r = run(ok); assert.equal(r.status, 0, r.stderr); assert.equal(r.calls.length, 1);
+});

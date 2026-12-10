@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from './tmp.mjs';
@@ -89,14 +89,23 @@ test('B17: an unsupported FREQ is refused, not read as monthly', () => {
   assert.throws(() => expectedDues(r, Date.parse('2026-01-01T00:00:00Z'), Date.parse('2026-04-01T00:00:00Z')), /FREQ YEARLY is not supported/);
 });
 
-test('B18: a lock left by a process that has gone is taken over; a missing folder is not reported as busy', () => {
-  const d = tempDir('b18-'); const log = join(d, 'receipts.jsonl');
+test('B18 (review round 2): a lock whose owner has gone is reported stale and left for one coordinated removal; a missing folder is not busy', () => {
+  const d = tempDir('b18-'); const log = join(d, 'receipts.jsonl'); const lock = `${log}.lock`;
   const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
-  mkdirSync(`${log}.lock`); writeFileSync(join(`${log}.lock`, 'pid'), dead);
-  assert.deepEqual(ingest(log, () => ({ receipts: [], errors: [] })), { receipts: [], errors: [] }); assert.equal(existsSync(`${log}.lock`), false);
-  mkdirSync(`${log}.lock`); writeFileSync(join(`${log}.lock`, 'pid'), String(process.pid));
+  mkdirSync(lock); writeFileSync(join(lock, 'pid'), dead);
+  assert.throws(() => ingest(log, () => ({ receipts: [], errors: [] })), (e) => e.code === 'ESTALELOCK' && e.message.includes(lock) && e.message.includes(`process ${dead}`));
+  assert.equal(readFileSync(join(lock, 'pid'), 'utf8'), dead, 'a stale lock is never removed by a writer');
+  rmSync(lock, { recursive: true }); mkdirSync(lock); writeFileSync(join(lock, 'pid'), String(process.pid));
   assert.throws(() => ingest(log, () => ({ receipts: [], errors: [] })), /being written by another process/);
   assert.throws(() => ingest(join(d, 'none', 'receipts.jsonl'), () => ({ receipts: [], errors: [] })), (e) => e.code === 'ENOENT');
+});
+test('review round 2: writers that meet one stale lock at once all refuse, and none removes it', async () => {
+  const f = commitFiles(); const lock = `${f.responsibilities}.lock`;
+  const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
+  mkdirSync(lock); writeFileSync(join(lock, 'pid'), dead);
+  const one = (i) => new Promise((ok) => { const c = spawn(process.execPath, ['--input-type=module', '-e', `import { registerCommitment } from ${JSON.stringify(tool('commit.mjs'))}; try { registerCommitment({ ...${JSON.stringify(HANDOFF)}, ref: 'w-${i}' }, ${JSON.stringify(f)}, '2026-03-24T12:00:00Z'); } catch (e) { process.exit(e.code === 'ESTALELOCK' ? 3 : 1); }`]); c.on('exit', ok); });
+  assert.deepEqual(await Promise.all(Array.from({ length: 6 }, (_, i) => one(i))), Array(6).fill(3));
+  assert.equal(readFileSync(join(lock, 'pid'), 'utf8'), dead); assert.equal(existsSync(f.responsibilities), false);
 });
 
 test('B19: a thread longer than one page is read whole; a page that fails is a read error', () => {
