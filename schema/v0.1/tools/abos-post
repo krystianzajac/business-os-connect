@@ -3,6 +3,8 @@
 # Builds a connect-schema info-v0 envelope, validates it (refusing invalid ones),
 # appends it to the human-readable text, posts it as the agent's App identity and
 # records the sent message in a local outbox log for reply tracking.
+# Never posts twice: the id is reserved (state/outbox.pending/ID, made atomically) before posting and the
+# reservation is kept, so a retry after a failed or uncertain post is refused until someone checks the thread.
 #
 # usage: abos-post REPO NUMBER --id MSG_ID --to P1[,P2] --type TYPE --text FILE
 #                  [--cc P1,P2] [--in-reply-to ID1,ID2] [--subject URL]
@@ -15,31 +17,46 @@ BROKER="${ABOS_GH_BROKER:-$HOME/.ai-business-os/bin/abos-gh-app}"
 ENVTOOL="${ABOS_ENVELOPE_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/envelope.mjs}"
 OWNER="${ABOS_POST_OWNER:-$(cat "${ABOS_HOME:-$HOME/.ai-business-os}/config/owner" 2>/dev/null || true)}"; [ -n "$OWNER" ] || { echo "abos-post: set ABOS_POST_OWNER or ~/.ai-business-os/config/owner" >&2; exit 2; }
 OUTBOX="$HOME_DIR/state/outbox.jsonl"
+PENDING="$HOME_DIR/state/outbox.pending"
 die() { echo "abos-post: $*" >&2; exit 2; }
+[[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || die "owner must be a GitHub account name (letters, digits and hyphens)"
 
 repo="${1:-}"; num="${2:-}"; shift 2 || die "usage: abos-post REPO NUMBER --id ... --to ... --type ... --text FILE"
 [[ "$repo" =~ ^[A-Za-z0-9._-]+$ && "$num" =~ ^[0-9]+$ ]] || die "REPO (name only) and NUMBER required"
 from=""; id=""; to=""; cc=""; type=""; irt=""; subject=""; expect="none"; due=""; label=""; text=""; dry=0
 while [ $# -gt 0 ]; do
+  if [ "$1" = --dry-run ]; then dry=1; shift; continue; fi
+  [ $# -ge 2 ] || die "$1 needs a value"
   case "$1" in
     --id) id="$2"; shift 2 ;; --to) to="$2"; shift 2 ;; --cc) cc="${cc:+$cc,}$2"; shift 2 ;; --type) type="$2"; shift 2 ;;
     --in-reply-to) irt="${irt:+$irt,}$2"; shift 2 ;; --subject) subject="$2"; shift 2 ;; --expect) expect="$2"; shift 2 ;;
     --due) due="$2"; shift 2 ;; --label) label="$2"; shift 2 ;; --text) text="$2"; shift 2 ;;
-    --from) from="$2"; shift 2 ;; --dry-run) dry=1; shift ;;
+    --from) from="$2"; shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
 [ -n "$from" ] || die "--from PRINCIPAL is required: there is no default sender"
 [ -n "$id" ] && [ -n "$to" ] && [ -n "$type" ] && [ -f "$text" ] || die "--id, --to, --type and --text FILE are required"
+[ ! -L "$text" ] || die "--text must be a regular file, not a symbolic link"
 [ -f "$ENVTOOL" ] || die "envelope tool not found at $ENVTOOL (set ABOS_ENVELOPE_TOOL)"
-if LC_ALL=C grep -q -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' "$text"; then die "text contains an en or em dash"; fi
-if [ -f "$OUTBOX" ] && jq -e --arg id "$id" 'select(.message_id == $id)' "$OUTBOX" >/dev/null 2>&1; then die "message_id $id was already sent (retries must not re-post)"; fi
+W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
+# The text is read once: the copy is what is checked and what is posted.
+cat -- "$text" > "$W/text" || die "cannot read --text $text"
+if LC_ALL=C grep -q -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' "$W/text"; then die "text contains an en or em dash"; fi
+# An outbox that cannot be read whole cannot show the id is unsent, so nothing is posted until it is repaired. It is a regular
+# file (not a link) or absent, and every non-blank line is one complete JSON object.
+if [ -e "$OUTBOX" ] || [ -L "$OUTBOX" ]; then
+  [ -f "$OUTBOX" ] && [ ! -L "$OUTBOX" ] || die "outbox $OUTBOX is not a regular file; not posted (repair it first)"
+  # A last line with no newline would be joined to the next record appended: refuse, never repair it here.
+  [ ! -s "$OUTBOX" ] || [ "$(tail -c 1 "$OUTBOX" | od -An -tx1 | tr -d ' \n')" = 0a ] || die "outbox $OUTBOX does not end in a newline; not posted (repair it first)"
+  sent=$(jq -Rr --arg id "$id" 'select(test("\\S")) | (try fromjson catch error("line")) | if type == "object" then . else error("line") end | select(.message_id == $id) | "sent"' "$OUTBOX" 2>/dev/null) || die "outbox $OUTBOX cannot be read whole; not posted (repair it first)"
+  [ -z "$sent" ] || die "message_id $id was already sent (retries must not re-post)"
+fi
 
 # A tool that says nothing has checked nothing.
 check() { local said; said=$(node "$ENVTOOL" text "$1") && [ "$said" = ok ] || die "$2 refused or not checked; not posted"; }
-check "$text" "text"
+check "$W/text" "text"
 
-W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
 printf '%s' "$label" > "$W/label"; check "$W/label" "label"
 jq -n --arg id "$id" --arg from "$from" --arg to "$to" --arg cc "$cc" --arg type "$type" --arg irt "$irt" \
       --arg subject "$subject" --arg expect "$expect" --arg due "$due" --arg label "$label" \
@@ -54,9 +71,17 @@ jq -n --arg id "$id" --arg from "$from" --arg to "$to" --arg cc "$cc" --arg type
   + (if $label == "" then {} else { label: $label } end)' > "$W/env.json"
 node "$ENVTOOL" render "$W/env.json" > "$W/block.md" || die "envelope invalid; not posted"
 [ "$(grep -c '^<!-- connect-envelope v0\.1 -->$' "$W/block.md")" = 1 ] && grep -qF "\"message_id\": \"$id\"" "$W/block.md" || die "envelope not rendered; not posted"
-{ cat "$text"; printf '\n\n'; cat "$W/block.md"; } > "$W/body.md"
+{ cat "$W/text"; printf '\n\n'; cat "$W/block.md"; } > "$W/body.md"
+reserved="$PENDING/$id"
+recover="check the thread for message_id $id; only if it is not there, delete $reserved and retry"
+[ ! -e "$reserved" ] || die "message_id $id was already attempted (pending file $reserved); retries must not re-post: $recover"
 if [ "$dry" -eq 1 ]; then cat "$W/body.md"; exit 0; fi
-url=$("$BROKER" gh issue comment "$num" --repo "$OWNER/$repo" --body-file "$W/body.md" 2>/dev/null || "$BROKER" gh pr comment "$num" --repo "$OWNER/$repo" --body-file "$W/body.md")
+mkdir -p "$PENDING"
+# noclobber creates the file only if it does not exist (O_EXCL): of two senders of one id, one goes on.
+( set -o noclobber; date -u +%Y-%m-%dT%H:%M:%SZ > "$reserved" ) 2>/dev/null || die "message_id $id is already being sent or was attempted (pending file $reserved); retries must not re-post: $recover"
+# gh issue comment posts to issues and pull requests alike, so there is no second attempt that could post twice.
+url=$("$BROKER" gh issue comment "$num" --repo "$OWNER/$repo" --body-file "$W/body.md") || {
+  echo "abos-post: posting $id failed or its result is unknown. The id stays reserved (pending file $reserved), so a retry cannot post twice: $recover" >&2; exit 1; }
 mkdir -p "$(dirname "$OUTBOX")"
 jq -c -n --arg id "$id" --arg url "$url" --arg repo "$repo" --arg num "$num" --slurpfile e "$W/env.json" \
   '{message_id: $id, url: $url, repo: $repo, number: ($num|tonumber), sent_at: $e[0].created_at, expected: $e[0].expected_response.kind, due: ($e[0].due // null), to: $e[0].to}' >> "$OUTBOX"

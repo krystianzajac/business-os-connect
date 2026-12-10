@@ -11,9 +11,10 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isInstant } from '../lib/instant.js';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv);
@@ -32,6 +33,8 @@ export function validate(env, received) {
     return { valid: false, errors: ['/ envelope must be a JSON object'], authenticated: false };
   }
   if (!schemaCheck(env)) for (const e of schemaCheck.errors) errors.push(`${e.instancePath || '/'} ${e.message}`);
+  // The schema's date-time also takes a space, a lower-case t or z, and more: a time is the one strict form (lib/instant.js).
+  for (const k of ['created_at', 'due', 'expires_at']) if (typeof env[k] === 'string' && !isInstant(env[k])) errors.push(`/${k} must be an RFC 3339 time such as 2026-01-10T11:55:00Z`);
   if (typeof env.created_at === 'string' && typeof env.expires_at === 'string' && !(Date.parse(env.expires_at) > Date.parse(env.created_at))) errors.push('/expires_at must be after created_at');
   if (typeof env.created_at === 'string' && typeof env.due === 'string' && !(Date.parse(env.due) > Date.parse(env.created_at))) errors.push('/due must be after created_at');
   if (Array.isArray(env.in_reply_to) && env.in_reply_to.includes(env.message_id)) errors.push('/in_reply_to must not reference itself');
@@ -58,6 +61,7 @@ export function render(env) {
 /** Extract the structured envelope block from a comment. Returns { envelope } or { error }. */
 export function extract(markdown) {
   if (typeof markdown !== 'string') return { error: 'input is not text' };
+  markdown = markdown.replace(/\r\n?/g, '\n'); // a comment edited on the web comes back with CRLF
   const i = markdown.indexOf(OPEN);
   if (i < 0) return { error: 'no connect-envelope block' };
   const m = markdown.slice(i + OPEN.length).match(/^\s*```json\n([\s\S]*?)\n```/);

@@ -77,7 +77,7 @@ test('stale or unreadable source is flagged, and its items are withheld', () => 
 
 test('CLI refuses a principal with no wake.from list: there is no default sender', () => {
   const dir = tempDir('inbox-'); writeFileSync(join(dir, 's.json'), JSON.stringify({ observed_at: '2026-01-10T11:00:00Z', records: [] }));
-  for (const d of [undefined, { principals: {} }, { principals: {}, wake_from: {} }, { principals: {}, wake_from: { 'agent:example-other': [] } }]) {
+  for (const d of [{ principals: {} }, { principals: {}, wake_from: {} }, { principals: {}, wake_from: { 'agent:example-other': [] } }]) {
     const args = [new URL('../tools/inbox.mjs', import.meta.url).pathname, join(dir, 's.json'), '--principal', ME, '--now', NOW];
     if (d) { writeFileSync(join(dir, 'd.json'), JSON.stringify(d)); args.push('--directory', join(dir, 'd.json')); }
     const r = spawnSync(process.execPath, args, { encoding: 'utf8' });
@@ -323,4 +323,15 @@ test('expired: an answer ends it, a started one stays in progress, and each send
 test('expired is shown in the text, and in the JSON with words only from senders who may wake', () => {
   const s = snap(rec(work({ expires_at: EXP, label: 'OLD' }))); const t = cliIn(s); assert.equal(t.status, 0); assert.match(t.stdout, /^EXPIRED\t2026-01-10T11:50:30Z\tagent:example-boss\tWORK_REQUEST\tEX-TST-M1\t/m); assert.doesNotMatch(t.stdout, /Nothing waiting/); const j = JSON.parse(cliIn(s, '--json').stdout); assert.deepEqual([j.items, j.expired.map((i) => i.message_id), j.expired_other], [[], ['EX-TST-M1'], 0]);
   const d = { ...directory, wake_from: { [ME]: [OTHER] } }; const f = tempDir('inbox-x-'); writeFileSync(join(f, 's'), JSON.stringify(s)); writeFileSync(join(f, 'd'), JSON.stringify(d)); const go = (...a) => spawnSync(process.execPath, [new URL('../tools/inbox.mjs', import.meta.url).pathname, join(f, 's'), '--directory', join(f, 'd'), '--now', NOW, '--principal', ME, ...a], { encoding: 'utf8' }).stdout; const o = JSON.parse(go('--json')); assert.deepEqual([o.items, o.no_wake, o.expired, o.expired_other], [[], 0, [], 1]); assert.doesNotMatch(go('--json'), /OLD|EX-TST/); assert.match(go(), /^EXPIRED\t/m); assert.equal(JSON.parse(go('--json', '--untrusted')).expired.length, 1);
+});
+
+test('B21: the link of a row is the comment link only; an API issue_url is never shown as one', () => {
+  const r0 = rec(env({ type: 'RESULT', expected_response: { kind: 'none' }, due: undefined })); delete r0.html_url; r0.issue_url = 'https://api.github.com/repos/example-owner/r/issues/1';
+  // A RESULT with no in_reply_to is invalid, so it is listed as unreadable, with a link.
+  const r = run(snap(r0)); assert.equal(r.fresh_source, false); assert.equal(r.unreadable.length, 1); assert.equal(r.unreadable[0].url, null);
+});
+test('B20: --directory is required, and the usage says so', () => {
+  const d = tempDir('b20-'); writeFileSync(join(d, 's.json'), JSON.stringify(snap()));
+  const r = spawnSync(process.execPath, [new URL('../tools/inbox.mjs', import.meta.url).pathname, join(d, 's.json'), '--principal', ME], { encoding: 'utf8' });
+  assert.equal(r.status, 2); assert.match(r.stderr, /usage: .*--principal agent:x --directory DIR\.json/);
 });

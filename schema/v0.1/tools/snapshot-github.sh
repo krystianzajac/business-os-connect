@@ -19,6 +19,15 @@ if [ -n "$only" ]; then
   fi
   jq --arg o "$observed" "{mode: \"live\", observed_at: \$o, records: [ $shape ]}" <<<"$one"
 else
-  all=$("$BROKER" api "/repos/$repo/issues/$num/comments?per_page=100") || { jq -n --arg o "$observed" '{mode: "live", observed_at: $o, records: [], read_error: "source read failed"}'; exit 3; }
+  # Every page, until one has fewer than 100: a thread longer than one page is never presented as complete from its first page.
+  failed() { jq -n --arg o "$observed" '{mode: "live", observed_at: $o, records: [], read_error: "source read failed"}'; exit 3; }
+  all='[]'; n=1
+  while :; do
+    page=$("$BROKER" api "/repos/$repo/issues/$num/comments?per_page=100&page=$n") || failed
+    count=$(jq -e 'if type == "array" then length else error("not a list") end' <<<"$page" 2>/dev/null) || failed
+    all=$(printf '%s\n%s\n' "$all" "$page" | jq -cs '.[0] + .[1]') || failed
+    [ "$count" -ge 100 ] || break
+    n=$((n + 1)); [ "$n" -le 1000 ] || failed
+  done
   jq --arg o "$observed" "{mode: \"live\", observed_at: \$o, records: [ .[] | $shape ]}" <<<"$all"
 fi

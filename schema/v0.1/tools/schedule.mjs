@@ -8,10 +8,10 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OCCURRENCE_FIELDS, namedFields, droppedFields, NOT_ALLOWED } from './named-fields.mjs';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
@@ -45,7 +45,9 @@ export function addDuration(ms, dur, sign = 1) {
   const m = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(dur || '');
   if (!m) return NaN;
   const [y, mo, w, d, h, mi, s] = m.slice(1).map((x) => Number(x || 0));
-  const dt = new Date(ms); dt.setUTCMonth(dt.getUTCMonth() + sign * (y * 12 + mo));
+  const dt = new Date(ms); const day = dt.getUTCDate();
+  // Months move to the same day, or the month's last day when it has fewer (31 March less a month is 28 or 29 February).
+  dt.setUTCDate(1); dt.setUTCMonth(dt.getUTCMonth() + sign * (y * 12 + mo)); dt.setUTCDate(Math.min(day, dim(dt.getUTCFullYear(), dt.getUTCMonth() + 1)));
   return dt.getTime() + sign * ((w * 7 + d) * DAY + h * 3600e3 + mi * 60e3 + s * 1000);
 }
 const validTz = (tz) => { try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return true; } catch { return false; } };
@@ -81,6 +83,7 @@ function calendarMatch(rule, n) {
     const monday = start - ((weekday(start) + 6) % 7);
     return Math.floor((n - monday) / 7) % every === 0 && (byday || [{ wd: weekday(start) }]).some((b) => b.wd === weekday(n));
   }
+  if (p.FREQ !== 'MONTHLY') throw new Error(`calendar rule: FREQ ${p.FREQ} is not supported (DAILY, WEEKLY or MONTHLY)`);
   const d = dayStr(n); const y = +d.slice(0, 4); const m = +d.slice(5, 7); const day = +d.slice(8, 10); const len = dim(y, m);
   if (((y - +rule.dtstart.slice(0, 4)) * 12 + m - +rule.dtstart.slice(5, 7)) % every !== 0) return false;
   if (p.BYMONTHDAY) return p.BYMONTHDAY.split(',').map(Number).some((md) => (md > 0 ? md : len + md + 1) === day);
