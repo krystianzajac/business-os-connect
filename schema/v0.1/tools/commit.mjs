@@ -4,11 +4,15 @@
 //   node tools/commit.mjs add --title T --owner P --due ISO --kind handoff|question|promise --ref REF
 //        --responsibilities FILE --occurrences FILE [--evidence TEXT] [--now ISO]
 // Prints the two records as JSON. Exit 1 and write nothing when either record is invalid.
+//
+// Every rule makes its own records: each period gets one occurrence, once, when it opens (ready_at).
+//   node tools/commit.mjs materialise --responsibilities FILE --occurrences FILE [--now ISO]
+// Prints the records it added as JSON; writes nothing when there are none.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isInstant } from '../lib/instant.js';
 import { withLock } from '../lib/lock.js';
 import { pathToFileURL } from 'node:url';
-import { validateResponsibility, validateOccurrence, occurrenceId, isOpen } from './schedule.mjs';
+import { validateResponsibility, validateOccurrence, occurrenceId, isOpen, expectedDues, addDuration, pastDue } from './schedule.mjs';
 
 const EVIDENCE = {
   handoff: 'Hand-back read and acknowledged by the receiver',
@@ -57,6 +61,39 @@ function register({ title, owner, due_at, kind, ref, evidence_expected }, files,
 }
 
 /**
+ * The occurrences that rules owe and nobody has recorded: one per period that has opened (ready_at at or before now),
+ * repeating rules looking back lookbackDays (as assess does), one-time dates always. A period already past its due time
+ * is recorded as missed, with the reason, so it stays late until it is done or settled. Any record with the same id,
+ * in any state, means the period has its record. Invalid responsibilities make nothing (assess reports them).
+ */
+export function dueOccurrences(responsibilities, occurrences, now, { lookbackDays = 35 } = {}) {
+  if (!isInstant(now)) throw new Error('materialise refused: /now must be an RFC 3339 time');
+  const t = Date.parse(now); const stamp = new Date(t).toISOString(); const out = [];
+  const have = new Set((occurrences || []).filter((o) => o && typeof o === 'object').map((o) => o.occurrence_id));
+  for (const r of responsibilities || []) {
+    if (!validateResponsibility(r).valid) continue;
+    const from = ['calendar', 'business_day'].includes(r.rule.kind) ? t - lookbackDays * 86400000 : -Infinity;
+    const to = addDuration(t, r.lead_time) + 1; if (!Number.isFinite(to)) continue;
+    for (const e of expectedDues(r, from, to)) {
+      if (have.has(e.occurrence_id) || !(Date.parse(e.ready_at) <= t)) continue;
+      const late = pastDue(Date.parse(e.due_at), t);
+      const o = { occurrence_id: e.occurrence_id, responsibility_id: r.id, ready_at: e.ready_at, due_at: e.due_at, owner: r.owner, state: late ? 'missed' : 'scheduled', last_change_at: stamp, ...(late ? { change_reason: 'Recorded after its due time: no record existed when it fell due' } : {}) };
+      if (validateOccurrence(o).valid) { out.push(o); have.add(o.occurrence_id); }
+    }
+  }
+  return out;
+}
+
+/** dueOccurrences, appended to files.occurrences under the same lock as registerCommitment. Returns what was added. */
+export function materialise(files, now = new Date().toISOString(), opts = {}) {
+  return withLock(files.responsibilities, () => {
+    const os = readList(files.occurrences); const add = dueOccurrences(readList(files.responsibilities), os, now, opts);
+    if (add.length) writeJson(files.occurrences, [...os, ...add]);
+    return add;
+  });
+}
+
+/**
  * Live workers ({ id, description }) with no open registered record whose commitment ref matches their id.
  * Each is a dropped_unregistered exception: a task announced but never registered counts as dropped.
  * The live worker list must come from outside the workers (process table, session list), not their own claims.
@@ -75,7 +112,12 @@ if (isMain) {
   const argv = process.argv.slice(2);
   const opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
   const files = { responsibilities: opt('responsibilities'), occurrences: opt('occurrences') };
+  if (argv[0] === 'materialise' && files.responsibilities && files.occurrences) {
+    try { console.log(JSON.stringify(materialise(files, opt('now')), null, 2)); } catch (e) { console.error(e.message); process.exit(1); }
+    process.exit(0);
+  }
   if (argv[0] !== 'add' || !files.responsibilities || !files.occurrences) {
+    console.error('usage: commit.mjs materialise --responsibilities FILE --occurrences FILE [--now ISO]');
     console.error('usage: commit.mjs add --title T --owner P --due ISO --kind handoff|question|promise --ref REF --responsibilities FILE --occurrences FILE [--evidence TEXT] [--now ISO]');
     process.exit(2);
   }
