@@ -12,7 +12,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isInstant } from '../lib/instant.js';
 import { withLock } from '../lib/lock.js';
 import { pathToFileURL } from 'node:url';
-import { validateResponsibility, validateOccurrence, occurrenceId, isOpen, expectedDues, addDuration } from './schedule.mjs';
+import { validateResponsibility, validateOccurrence, occurrenceId, isOpen, expectedDues, addDuration, pastDue } from './schedule.mjs';
 
 const EVIDENCE = {
   handoff: 'Hand-back read and acknowledged by the receiver',
@@ -76,7 +76,7 @@ export function dueOccurrences(responsibilities, occurrences, now, { lookbackDay
     const to = addDuration(t, r.lead_time) + 1; if (!Number.isFinite(to)) continue;
     for (const e of expectedDues(r, from, to)) {
       if (have.has(e.occurrence_id) || !(Date.parse(e.ready_at) <= t)) continue;
-      const late = Date.parse(e.due_at) <= t;
+      const late = pastDue(Date.parse(e.due_at), t);
       const o = { occurrence_id: e.occurrence_id, responsibility_id: r.id, ready_at: e.ready_at, due_at: e.due_at, owner: r.owner, state: late ? 'missed' : 'scheduled', last_change_at: stamp, ...(late ? { change_reason: 'Recorded after its due time: no record existed when it fell due' } : {}) };
       if (validateOccurrence(o).valid) { out.push(o); have.add(o.occurrence_id); }
     }

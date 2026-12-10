@@ -28,6 +28,15 @@ test('a period that has opened gets one record: scheduled before its due time, m
   for (const x of late) { assert.equal(x.state, 'missed'); assert.match(x.change_reason, /no record/); assert.deepEqual(validateOccurrence(x).errors, []); }
 });
 
+test('the due boundary is assess\'s own: just before and exactly at the due time it is scheduled and still ahead; just after, missed', () => {
+  const at = (now) => { const [o] = dueOccurrences([weekly({ active_from: '2026-03-23' })], [], now); const ex = assess([weekly({ active_from: '2026-03-23' })], [o], now).responsibilities[0].exceptions.filter((e) => e.kind === 'missed'); return [o.state, ex.length]; };
+  assert.deepEqual(at('2026-03-23T09:29:59.999Z'), ['scheduled', 0]);
+  assert.deepEqual(at('2026-03-23T09:30:00.000Z'), ['scheduled', 0], 'at the due time: still ahead, as assess says');
+  assert.deepEqual(at('2026-03-23T09:30:00.001Z'), ['missed', 1]);
+  const zero = weekly({ active_from: '2026-03-23', lead_time: 'PT0S' }); const [o] = dueOccurrences([zero], [], '2026-03-23T09:30:00Z');
+  assert.equal(o.state, 'scheduled', 'a zero-lead period is not missed on the tick it opens');
+});
+
 test('nothing before the period opens, nothing before active_from, nothing older than the lookback', () => {
   assert.deepEqual(dueOccurrences([weekly()], [], '2026-03-23T07:29:00Z', { lookbackDays: 3 }), [], 'not ready until 07:30');
   assert.deepEqual(ids(dueOccurrences([weekly({ active_from: '2026-03-20' })], [], '2026-03-25T00:00:00Z', { lookbackDays: 30 })), ['RR-OPS-001@2026-03-23']);

@@ -116,6 +116,8 @@ export function expectedDues(r, fromMs, toMs) {
 }
 
 // ---- assessment
+/** The one due boundary: past due only strictly after the due instant. At the due instant it is still ahead. */
+export const pastDue = (dueMs, t) => dueMs < t;
 /** Gap allowed between activity signs on a running occurrence when the responsibility sets no max_activity_gap. */
 export const DEFAULT_ACTIVITY_GAP = 'PT2H';
 const says = (s) => typeof s === 'string' && /[\p{L}\p{N}]/u.test(s);
@@ -172,7 +174,7 @@ export function assess(responsibilities, occurrences, now, opts = {}) {
       if (o.state === 'unknown') flag('unknown_outcome', id, `dispatch ${o.dispatch_key || '(no key)'} outcome unknown: reconcile before any retry; never auto-retried`);
       const moved = typeof id === 'string' && Number.isFinite(Date.parse(o.due_at)) && id.split('@')[1] !== localDate(Date.parse(o.due_at), r.timezone);
       if (r.protected && (o.state === 'cancelled' || moved) && !o.change_reason) flag('silent_change', id, `protected occurrence ${o.state === 'cancelled' ? 'cancelled' : `moved to ${o.due_at}`} without change_reason`);
-      if (done.has(id) || verified(o) || reported.has(id) || ['cancelled', 'unknown'].includes(o.state) || !(Date.parse(o.due_at) < t)) continue;
+      if (done.has(id) || verified(o) || reported.has(id) || ['cancelled', 'unknown'].includes(o.state) || !pastDue(Date.parse(o.due_at), t)) continue;
       reported.add(id);
       if (o.state === 'running') flag('overdue_running', id, `running past due ${o.due_at}`);
       else flag('missed', id, `due ${o.due_at} passed; state ${o.state}, no verified completion`);
@@ -180,7 +182,7 @@ export function assess(responsibilities, occurrences, now, opts = {}) {
     // A one-time date is never too old to be missed; a repeating rule looks back lookbackDays.
     const expected = expectedDues(r, ['calendar', 'business_day'].includes(r.rule.kind) ? from : -Infinity, to);
     duties.push({ r, expected });
-    for (const e of expected) if (Date.parse(e.due_at) < t && !byId.has(e.occurrence_id)) flag('missed', e.occurrence_id, `due ${e.due_at} passed with no occurrence recorded`);
+    for (const e of expected) if (pastDue(Date.parse(e.due_at), t) && !byId.has(e.occurrence_id)) flag('missed', e.occurrence_id, `due ${e.due_at} passed with no occurrence recorded`);
     // Every open record is listed as itself; a shared id never lets one record hide another.
     const inWindow = (o) => Date.parse(o.due_at) >= t && Date.parse(o.due_at) < to;
     const entry = (o) => ({ occurrence_id: o.occurrence_id, date: o.occurrence_id.split('@')[1], due_at: o.due_at, ready_at: o.ready_at, state: stateOf(o), ...passed(o) });
