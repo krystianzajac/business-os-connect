@@ -141,3 +141,9 @@ test('integrity round: an outbox whose last line has no newline refuses before a
   const empty = live(); mkdirSync(join(empty.h, 'state')); writeFileSync(join(empty.h, 'state', 'outbox.jsonl'), '');
   const r = run(empty); assert.equal(r.status, 0, r.stderr); assert.equal(readFileSync(join(empty.h, 'state', 'outbox.jsonl'), 'utf8').split('\n').length, 2);
 });
+test('integrity round: after sends, the next read of the outbox finds one JSON object per line', () => {
+  const x = live(); mkdirSync(join(x.h, 'state')); const o = join(x.h, 'state', 'outbox.jsonl'); writeFileSync(o, '{"message_id":"EX-OUT-1"}\n');
+  assert.equal(run(x).status, 0); const y = { ...x, argv: x.argv.map((a) => (a === 'EX-OUT-20' ? 'EX-OUT-21' : a)) }; const r = run(y); assert.equal(r.status, 0, r.stderr);
+  const text = readFileSync(o, 'utf8'); assert.ok(text.endsWith('\n'));
+  assert.deepEqual(text.trim().split('\n').map((l) => JSON.parse(l).message_id), ['EX-OUT-1', 'EX-OUT-20', 'EX-OUT-21']);
+});
