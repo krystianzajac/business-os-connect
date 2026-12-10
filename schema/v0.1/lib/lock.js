@@ -1,7 +1,7 @@
 // One writer at a time for a file: a lock folder beside it (FILE.lock) holding the owner's pid. No dependencies.
 // A lock is never taken over automatically: two writers could both remove the same stale lock and one would delete the other's.
 // A lock whose owner has gone is reported as stale, naming the folder, for one coordinated removal.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The pid recorded in a lock, and whether that process has gone; null pid when none is readable yet. */
@@ -19,7 +19,10 @@ export function withLock(file, fn, busy = `${file} is being written by another p
   try { mkdirSync(lock); } catch (e) {
     if (e.code !== 'EEXIST') throw e;
     const o = owner(lock);
-    if (o.gone) throw Object.assign(new Error(`${lock} is stale: process ${o.pid} that held it has gone. Check that nothing writes ${file}, then remove ${lock} and retry`), { code: 'ESTALELOCK' });
+    if (o.gone) {
+      let age = '?'; try { age = Math.max(0, Math.round((Date.now() - statSync(lock).mtimeMs) / 1000)); } catch { /* gone meanwhile */ }
+      throw Object.assign(new Error(`stale lock ${lock} (pid ${o.pid}, age ${age}s): its owner has gone; remove it only if that pid is not running, then retry`), { code: 'ESTALELOCK' });
+    }
     throw new Error(busy);
   }
   try { writeFileSync(join(lock, 'pid'), String(process.pid)); return fn(); } finally { rmSync(lock, { recursive: true, force: true }); }

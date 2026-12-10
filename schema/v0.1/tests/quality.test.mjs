@@ -93,7 +93,7 @@ test('B18 (review round 2): a lock whose owner has gone is reported stale and le
   const d = tempDir('b18-'); const log = join(d, 'receipts.jsonl'); const lock = `${log}.lock`;
   const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
   mkdirSync(lock); writeFileSync(join(lock, 'pid'), dead);
-  assert.throws(() => ingest(log, () => ({ receipts: [], errors: [] })), (e) => e.code === 'ESTALELOCK' && e.message.includes(lock) && e.message.includes(`process ${dead}`));
+  assert.throws(() => ingest(log, () => ({ receipts: [], errors: [] })), (e) => e.code === 'ESTALELOCK' && e.message.includes(lock) && e.message.includes(`pid ${dead}`) && /age \d+s/.test(e.message) && e.message.includes('remove it only if that pid is not running'));
   assert.equal(readFileSync(join(lock, 'pid'), 'utf8'), dead, 'a stale lock is never removed by a writer');
   rmSync(lock, { recursive: true }); mkdirSync(lock); writeFileSync(join(lock, 'pid'), String(process.pid));
   assert.throws(() => ingest(log, () => ({ receipts: [], errors: [] })), /being written by another process/);
