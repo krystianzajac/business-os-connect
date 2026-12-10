@@ -2,7 +2,10 @@
 
 Verifies RS256 app JWTs against a public key using the openssl CLI, mints
 installation tokens and records how many were minted so tests can check
-caching and renewal. Run with: python3 -I mock_github.py PORT PUBKEY APP_ID STATEFILE
+caching and renewal. MOCK_GRANTED_FILE, if it exists, holds the App's granted
+permissions as JSON (read on every request) to simulate a reduced App; issue and
+pull-request reads then return 403 without the matching permission. The last
+token request body is recorded in the state file. Run with: python3 -I mock_github.py PORT PUBKEY APP_ID STATEFILE
 """
 import base64
 import json
@@ -25,11 +28,20 @@ mints = 0
 ISSUES = {"repo-one": [], "repo-two": []}
 COMMENTS = {"repo-one": [], "repo-two": []}
 FAIL_REPO = os.environ.get("MOCK_FAIL_REPO_FILE")
+GRANTED_FILE = os.environ.get("MOCK_GRANTED_FILE")
+last_req = None
+
+
+def granted():
+    if GRANTED_FILE and os.path.exists(GRANTED_FILE):
+        with open(GRANTED_FILE) as f:
+            return json.load(f)
+    return GRANTED
 
 
 def save():
     with open(STATE, "w") as f:
-        json.dump({"mints": mints, "live": len(tokens)}, f)
+        json.dump({"mints": mints, "live": len(tokens), "last_req": last_req}, f)
 
 
 def b64d(s):
@@ -93,7 +105,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/app":
             if self.app_auth():
-                self.send(200, {"id": int(APP_ID), "slug": "test-agent-app", "permissions": GRANTED})
+                self.send(200, {"id": int(APP_ID), "slug": "test-agent-app", "permissions": granted()})
         elif path == "/app/installations":
             if self.app_auth():
                 self.send(200, [{"id": 4242, "account": {"login": OWNER}, "repository_selection": "selected",
@@ -110,6 +122,9 @@ class H(BaseHTTPRequestHandler):
             if not t:
                 return
             name = path.split("/")[3]
+            need = "issues" if path.split("/")[4] == "issues" else "pull_requests"
+            if need not in t["perms"]:
+                return self.send(403, {"message": "Resource not accessible by integration"})
             if FAIL_REPO and os.path.exists(FAIL_REPO) and open(FAIL_REPO).read().strip() == name:
                 return self.send(500, {"message": "injected failure"})
             q = dict(p.split("=", 1) for p in self.path.split("?", 1)[1].split("&")) if "?" in self.path else {}
@@ -138,7 +153,7 @@ class H(BaseHTTPRequestHandler):
             self.send(404, {"message": "Not Found"})
 
     def do_POST(self):
-        global mints
+        global mints, last_req
         if self.path.startswith("/_fixture/"):
             n = int(self.headers.get("Content-Length", "0"))
             obj = json.loads(self.rfile.read(n))
@@ -150,18 +165,22 @@ class H(BaseHTTPRequestHandler):
                 return
             n = int(self.headers.get("Content-Length", "0"))
             req = json.loads(self.rfile.read(n) or b"{}")
+            with lock:
+                last_req = req
+                save()
+            grant = granted()
             repos = req.get("repositories") or []
             if any(r not in REPOS for r in repos):
                 return self.send(422, {"message": "repository not in installation"})
-            perms = req.get("permissions") or GRANTED
+            perms = req.get("permissions") or grant
             for k, v in perms.items():
-                if k not in GRANTED or (v == "write" and GRANTED[k] == "read"):
+                if k not in grant or (v == "write" and grant[k] == "read"):
                     return self.send(422, {"message": f"permission {k}:{v} exceeds installation"})
             with lock:
                 mints += 1
                 tok = f"ghs_mock{mints:04d}"
                 exp = int(time.time()) + TTL
-                tokens[tok] = {"exp": exp, "repos": repos}
+                tokens[tok] = {"exp": exp, "repos": repos, "perms": perms}
                 save()
             self.send(201, {"token": tok, "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(exp)),
                             "permissions": perms, "repository_selection": "selected",

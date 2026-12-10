@@ -6,8 +6,10 @@
 # renewed installation tokens, isolated from any human or other-project
 # credentials on the same machine.
 #
-# Dependencies: bash 3.2+, openssl, curl, jq, and either the macOS `security`
-# tool (keychain backend) or a 0700 directory (file backend).
+# Prerequisites (the same list as RECIPE.md "Prerequisites"): bash 3.2+,
+# openssl, curl, jq 1.7+, shasum (ships with Perl) and git; optionally gh. For
+# the key at rest: the macOS `security` tool (keychain backend, the default) or,
+# chosen explicitly with --backend file, a 0600 file in a 0700 directory.
 #
 # Secrets never appear in command-line arguments (visible via ps) and the
 # private key is never written to disk by this tool.
@@ -22,6 +24,10 @@ ROOT="${ABOS_HOME:-$HOME/.ai-business-os}/github-app"
 
 die() { printf 'abos-gh-app: error: %s\n' "$*" >&2; exit 1; }
 log() { printf 'abos-gh-app: %s\n' "$*" >&2; }
+
+for _c in openssl curl jq shasum; do
+  command -v "$_c" >/dev/null 2>&1 || die "missing prerequisite '$_c' (see RECIPE.md, Prerequisites)"
+done
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -85,16 +91,26 @@ conf_set() { # key value
 
 kc_service() { printf 'ai-business-os.github-app.%s' "$PROFILE"; }
 
+BACKEND_HINT="to store it in a 0600 file instead (weaker at rest, see RECIPE.md), choose that explicitly: --backend file on import-key, or ABOS_GH_SECRET_BACKEND=file"
+
+keychain_available() { # the keychain backend needs the macOS `security` tool; never switch backend silently
+  command -v security >/dev/null 2>&1 \
+    || die "the keychain backend needs the macOS 'security' tool, which is not on this host's PATH; $BACKEND_HINT"
+}
+
 secret_put() { # name ; value on stdin
-  local name="$1" v
+  local name="$1" v err
   v="$(base64 | tr -d '\n')"
   case "$SECRET_BACKEND" in
     keychain)
+      keychain_available
       # `security -i` reads the command from stdin so the secret is not in argv.
-      printf 'add-generic-password -U -a %s -s %s -l %s -w %s\n' \
-        "$name" "$(kc_service)" "$(kc_service).$name" "$v" | security -i >/dev/null 2>&1 || true
+      # Its error output is kept (with the value redacted) so a failure says why.
+      err="$(printf 'add-generic-password -U -a %s -s %s -l %s -w %s\n' \
+        "$name" "$(kc_service)" "$(kc_service).$name" "$v" | security -i 2>&1 >/dev/null)" || true
+      err="${err//$v/<redacted>}"; err="$(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
       [ "$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)" = "$v" ] \
-        || die "keychain write failed for '$name' (is the login keychain unlocked? try SECRET_BACKEND=file)"
+        || die "keychain write failed for '$name'${err:+ (security: $err)}; is the login keychain unlocked? Or, $BACKEND_HINT"
       ;;
     file)
       mkdir -p "$PDIR/secrets"; chmod 700 "$PDIR/secrets"
@@ -203,8 +219,10 @@ lock_release() { rm -rf "$LOCKDIR" 2>/dev/null || true; trap - EXIT; }
 
 # ---------------------------------------------------------------- token
 
-token_cache_key() { # repos perms
-  printf 'token-%s' "$(printf '%s|%s' "$1" "$2" | shasum -a 256 | cut -c1-16)"
+token_cache_key() { # repos perms ; bound to the API, App, owner and installation as well, so a profile
+  # that is re-imported or re-discovered for another installation never reuses an old token
+  printf 'token-%s' "$(printf '%s|%s|%s|%s|%s|%s' "$API_URL" "$APP_ID" "$OWNER" "$INSTALLATION_ID" "$1" "$2" \
+    | shasum -a 256 | cut -c1-16)"
 }
 
 cached_token() { # key min_ttl -> token on stdout if fresh enough
@@ -216,14 +234,15 @@ cached_token() { # key min_ttl -> token on stdout if fresh enough
   printf '%s' "$c" | jq -r '.token'
 }
 
-# get_token repos perms min_ttl -> prints token
+# get_token repos perms min_ttl [fresh] -> prints token; with fresh=1 the cache is
+# never read (a new token is always minted, then cached)
 get_token() {
-  local repos="$1" perms="$2" min_ttl="$3" key body tok exp
+  local repos="$1" perms="$2" min_ttl="$3" fresh="${4:-0}" key body tok exp
   conf_require APP_ID INSTALLATION_ID
   key="$(token_cache_key "$repos" "$perms")"
-  if tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
+  if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
   lock_acquire
-  if tok="$(cached_token "$key" "$min_ttl")"; then lock_release; printf '%s' "$tok"; return 0; fi
+  if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then lock_release; printf '%s' "$tok"; return 0; fi
   body="$(jq -nc --arg r "$repos" --argjson p "${perms:-null}" '
       (if $r == "" then {} else {repositories: ($r | split(","))} end)
     + (if $p == null then {} else {permissions: $p} end)')" || die "invalid --perms JSON"
@@ -231,10 +250,24 @@ get_token() {
   [ "$API_STATUS" = "201" ] || { lock_release; die "token mint failed: HTTP $API_STATUS $(api_msg)"; }
   tok="$(printf '%s' "$API_BODY" | jq -r '.token')"
   exp="$(printf '%s' "$API_BODY" | jq -r '.expires_at | fromdateiso8601')"
+  # A still-live token under this key is superseded, not forgotten: it moves to its own entry
+  # in the revocation index, so `revoke` still reaches it. Expired superseded entries are dropped.
+  local old k c e now; now="$(date +%s)"
+  for k in $(secret_list_tokens); do
+    case "$k" in token-s-*) ;; *) continue ;; esac
+    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }
+    e="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || e=0
+    [[ "$e" =~ ^[0-9]{1,12}$ ]] && [ "$e" -gt "$now" ] || { secret_del "$k"; token_index_del "$k"; }
+  done
+  if old="$(secret_get "$key" 2>/dev/null)" && [ -n "$old" ]; then
+    k="token-s-$now-$$-$RANDOM"
+    token_index_add "$k"
+    printf '%s' "$old" | secret_put "$k"
+  fi
+  token_index_add "$key"
   printf '%s' "$API_BODY" | jq -c --argjson exp "$exp" \
       '{token, exp:$exp, expires_at, permissions, repository_selection, repositories: [.repositories[]?.name]}' \
     | secret_put "$key"
-  token_index_add "$key"
   lock_release
   printf '%s' "$tok"
 }
@@ -280,16 +313,27 @@ cmd_import_key() {
   openssl rsa -in "$pem" -check -noout >/dev/null 2>&1 || die "import-key: not a valid RSA private key"
   conf_load
   [ -z "$backend" ] || SECRET_BACKEND="$backend"
-  conf_set SECRET_BACKEND "$SECRET_BACKEND"
+  case "$SECRET_BACKEND" in
+    keychain) keychain_available ;;
+    file) ;;
+    *) die "import-key: --backend must be keychain or file" ;;
+  esac
+  # Store and verify the key first; config.env is written only after that, so a
+  # failed import never leaves a half-configured profile behind.
   secret_put private-key < "$pem"
   sum_in="$(shasum -a 256 < "$pem" | cut -d' ' -f1)"
   sum_out="$(secret_get private-key | shasum -a 256 | cut -d' ' -f1)"
   [ "$sum_in" = "$sum_out" ] || die "import-key: stored key does not match source"
+  conf_set SECRET_BACKEND "$SECRET_BACKEND"
   conf_set APP_ID "$app_id"
   conf_set OWNER "$owner"
   [ -z "$client_id" ] || conf_set CLIENT_ID "$client_id"
   log "private key stored in $SECRET_BACKEND backend (sha256 ${sum_in:0:12}...)"
-  log "now delete the downloaded key file: rm '$pem' (and empty the Bin if it went there)"
+  if [ "$(uname -s)" = Darwin ]; then
+    log "now delete the key file: rm '$pem' (and empty the Bin if it went there)"
+  else
+    log "now delete the key file: rm '$pem'"
+  fi
   cmd_discover
 }
 
@@ -307,7 +351,12 @@ cmd_discover() {
   inst_json="$(printf '%s' "$API_BODY" | jq -c --arg o "$OWNER" '[.[] | select((.account.login | ascii_downcase) == ($o | ascii_downcase))] | first // empty')"
   [ -n "$inst_json" ] || die "App '$slug' is not installed on '$OWNER' yet"
   [ "$(printf '%s' "$inst_json" | jq -r '.suspended_at // empty')" = "" ] || die "installation on '$OWNER' is suspended"
-  conf_set INSTALLATION_ID "$(printf '%s' "$inst_json" | jq -r '.id')"
+  local new_inst; new_inst="$(printf '%s' "$inst_json" | jq -r '.id')"
+  if [ -n "$(secret_list_tokens)" ] && [ "$new_inst" != "${INSTALLATION_ID:-}" ]; then
+    log "installation changed (${INSTALLATION_ID:-none} -> $new_inst): revoking tokens cached for the old one"
+    ( cmd_revoke ) || true
+  fi
+  conf_set INSTALLATION_ID "$new_inst"
   conf_set BOT_LOGIN "$slug[bot]"
   # /users does not accept an app JWT; use an installation token.
   api GET "/users/$slug%5Bbot%5D" "$(get_token "" "" 300)"
@@ -380,9 +429,16 @@ cmd_git_credential() { # git credential helper protocol
   [[ "$lpath" =~ ^[a-z0-9-]+/[a-z0-9._-]+$ ]] || refuse
   [ "${lpath%%/*}" = "$lowner" ] || refuse
   case "${lpath#*/}" in .*|*..*) refuse ;; esac
+  # Least privilege: the token is scoped to the one repository git asked about and
+  # to contents (write, or read with ABOS_GH_GIT_CONTENTS=read) plus metadata read.
+  # The App must hold that contents level, or the mint is refused and git gets quit=1.
+  local repo="${path#*/}" contents="${ABOS_GH_GIT_CONTENTS:-write}" tok
+  repo="${repo%.git}"
+  case "$contents" in read|write) ;; *) refuse ;; esac
   case "$action" in
-    get) printf 'username=x-access-token\npassword=%s\n' "$(get_token "" "" 300)" ;;
-    erase) local k; for k in $(secret_list_tokens); do secret_del "$k"; token_index_del "$k"; done ;;
+    get) tok="$(get_token "$repo" "{\"contents\":\"$contents\",\"metadata\":\"read\"}" 300)" && [ -n "$tok" ] || refuse
+         printf 'username=x-access-token\npassword=%s\n' "$tok" ;;
+    erase) cmd_revoke || true ;;   # revoke, never just forget: unconfirmed tokens stay pending
     *) ;;
   esac
 }
@@ -410,7 +466,8 @@ cmd_status() {
   local k c now; now="$(date +%s)"
   for k in $(secret_list_tokens); do
     c="$(secret_get "$k" 2>/dev/null)" || continue
-    printf 'cached %s: expires in %ss, repos=%s, perms=%s\n' "$k" \
+    printf 'cached %s%s: expires in %ss, repos=%s, perms=%s\n' "$k" \
+      "$(printf '%s' "$c" | jq -r 'if .pending_revocation then " (PENDING REVOCATION)" else "" end')" \
       "$(( $(printf '%s' "$c" | jq -r .exp) - now ))" \
       "$(printf '%s' "$c" | jq -r '.repositories | if length == 0 then "all-selected" else join(",") end')" \
       "$(printf '%s' "$c" | jq -c '.permissions')"
@@ -437,9 +494,11 @@ cmd_validate() {
   api GET /app "$(make_jwt)"
   if [ "$API_STATUS" = "200" ]; then pass "JWT accepted by GitHub (app $(printf '%s' "$API_BODY" | jq -r .slug))"; else failm "JWT rejected: HTTP $API_STATUS $(api_msg)"; fi
 
-  tok="$(get_token "" "" 600)"
+  # Always a fresh mint: a cached token can carry permissions from before a change
+  # (for example, before new App permissions were accepted on the installation).
+  tok="$(get_token "" "" 600 1)"
   perms="$(secret_get "$(token_cache_key "" "")" | jq -c '.permissions')"
-  pass "installation token minted (permissions $perms)"
+  pass "fresh installation token minted now (permissions it carries: $perms)"
 
   if [ -f "$required" ]; then
     for k in $(jq -r 'keys[]' "$required"); do
@@ -454,6 +513,14 @@ cmd_validate() {
   else
     warn "no required-permissions file at $required; permission check skipped"
   fi
+
+  # abos-watch reads only the kinds in ABOS_WATCH_KINDS (default: all three).
+  local wk wneed
+  for wk in $(printf '%s' "${ABOS_WATCH_KINDS:-issue,comment,review}" | tr ',' ' '); do
+    case "$wk" in issue|comment) wneed=issues ;; review) wneed=pull_requests ;; *) warn "ABOS_WATCH_KINDS: unknown kind '$wk'"; continue ;; esac
+    [ "$(perm_rank "$(printf '%s' "$perms" | jq -r --arg k "$wneed" '.[$k] // "none"')")" -ge 1 ] \
+      || warn "abos-watch kind '$wk' needs $wneed read, which the App does not hold; set ABOS_WATCH_KINDS without it"
+  done
 
   api GET "/installation/repositories?per_page=100" "$tok"
   if [ "$API_STATUS" = "200" ]; then
@@ -502,27 +569,49 @@ cmd_config() { # non-secret configuration as JSON (for companion tools)
       repos: ($repos | split(",") | map(select(length > 0)))}'
 }
 
+# A token's record leaves the revocation index only when GitHub confirms the token is invalid
+# (204 on DELETE /installation/token, or 401: already revoked or expired) or when its expiry time has
+# passed. Otherwise the record stays, marked pending revocation and no longer served from the cache,
+# and the next revoke, erase or forget retries it. Runs under the profile lock, like minting.
 cmd_revoke() {
   conf_load
-  local k tok
+  local k c tok exp code now pending=0 nk
+  lock_acquire
+  now="$(date +%s)"
   for k in $(secret_list_tokens); do
-    if tok="$(secret_get "$k" | jq -r .token 2>/dev/null)" && [ -n "$tok" ]; then
-      if ( api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS" > "$PDIR/.revoke-status" ) 2>/dev/null; then
-        log "revoked $k (HTTP $(cat "$PDIR/.revoke-status" 2>/dev/null))"
-      else
-        log "warning: could not revoke $k server-side (network?); it expires within an hour"
-      fi
-      rm -f "$PDIR/.revoke-status"
+    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }   # no secret: nothing to revoke
+    tok="$(printf '%s' "$c" | jq -r '.token // empty' 2>/dev/null)" || tok=""
+    exp="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || exp=0
+    [[ "$exp" =~ ^[0-9]{1,12}$ ]] || exp=0
+    if [ -z "$tok" ] || [ "$exp" -le "$now" ]; then
+      [ -z "$tok" ] || log "dropped $k (expired)"
+      secret_del "$k"; token_index_del "$k"; continue
     fi
-    secret_del "$k"; token_index_del "$k"
+    code="$( (api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS") 2>/dev/null)" || code=""
+    case "$code" in
+      204|401) log "revoked $k (HTTP $code)"; secret_del "$k"; token_index_del "$k" ;;
+      *)
+        pending=$((pending + 1))
+        case "$k" in
+          token-s-*) printf '%s' "$c" | jq -c '.pending_revocation = true' | secret_put "$k" ;;
+          *) # take it out of the cache (never served again) but keep the record
+             nk="token-s-$now-$$-$RANDOM"; token_index_add "$nk"
+             printf '%s' "$c" | jq -c '.pending_revocation = true' | secret_put "$nk"
+             secret_del "$k"; token_index_del "$k" ;;
+        esac
+        log "warning: revocation of $k not confirmed (${code:+HTTP $code}${code:-no answer}); kept as pending revocation, retried on the next revoke" ;;
+    esac
   done
+  lock_release
+  [ "$pending" -eq 0 ] || { log "revocation incomplete: $pending token(s) pending; run 'abos-gh-app revoke' again when GitHub is reachable"; return 1; }
 }
 
 cmd_forget() { # remove the private key and all cached tokens for this profile
   conf_load
-  cmd_revoke || true
+  local rc=0; cmd_revoke || rc=1
   secret_del private-key
-  log "private key and cached tokens removed for profile '$PROFILE' (config kept at $CONF)"
+  if [ $rc -eq 0 ]; then log "private key and cached tokens removed for profile '$PROFILE' (config kept at $CONF)"
+  else log "private key removed for profile '$PROFILE'; some tokens are still pending revocation (they expire within an hour): run 'abos-gh-app --profile $PROFILE revoke' when online"; fi
 }
 
 usage() {
@@ -533,6 +622,7 @@ usage: abos-gh-app [--profile NAME] <command> [args]
 
 setup
   import-key <key.pem> --app-id ID --owner LOGIN [--client-id Iv..] [--backend keychain|file]
+                                (keychain is the default; file is never chosen silently)
   discover                      resolve app slug, installation id and bot identity
   set KEY VALUE                 set config (e.g. REQUIRED_REPOS a,b,c)
   validate [--required FILE]    end-to-end permission and integration check
@@ -545,7 +635,8 @@ use
   clone REPO [DIR] [-- git-args] clone with App identity, isolated from global helpers
   git-setup [DIR]               configure an existing clone for the App identity
   gh ARGS...                    run gh as the App (ABOS_GH_REPOS / ABOS_GH_PERMS narrow scope)
-  git-credential get|erase      git credential helper (used by git, not humans)
+  git-credential get|erase      git credential helper (used by git, not humans); its token covers only
+                                the requested repository, contents write (ABOS_GH_GIT_CONTENTS=read) and metadata read
 
 lifecycle
   revoke                        revoke and drop cached tokens
