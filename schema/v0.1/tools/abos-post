@@ -47,6 +47,8 @@ if LC_ALL=C grep -q -e $'\xe2\x80\x93' -e $'\xe2\x80\x94' "$W/text"; then die "t
 # file (not a link) or absent, and every non-blank line is one complete JSON object.
 if [ -e "$OUTBOX" ] || [ -L "$OUTBOX" ]; then
   [ -f "$OUTBOX" ] && [ ! -L "$OUTBOX" ] || die "outbox $OUTBOX is not a regular file; not posted (repair it first)"
+  # A last line with no newline would be joined to the next record appended: refuse, never repair it here.
+  [ ! -s "$OUTBOX" ] || [ "$(tail -c 1 "$OUTBOX" | od -An -tx1 | tr -d ' \n')" = 0a ] || die "outbox $OUTBOX does not end in a newline; not posted (repair it first)"
   sent=$(jq -Rr --arg id "$id" 'select(test("\\S")) | (try fromjson catch error("line")) | if type == "object" then . else error("line") end | select(.message_id == $id) | "sent"' "$OUTBOX" 2>/dev/null) || die "outbox $OUTBOX cannot be read whole; not posted (repair it first)"
   [ -z "$sent" ] || die "message_id $id was already sent (retries must not re-post)"
 fi

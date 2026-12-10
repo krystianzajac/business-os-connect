@@ -132,3 +132,12 @@ test('review round 2: an outbox that is not a regular file, or not one JSON obje
   const ok = live(); mkdirSync(join(ok.h, 'state')); writeFileSync(join(ok.h, 'state', 'outbox.jsonl'), '{"message_id":"EX-OUT-1"}\n\n  \n');
   const r = run(ok); assert.equal(r.status, 0, r.stderr); assert.equal(r.calls.length, 1);
 });
+test('integrity round: an outbox whose last line has no newline refuses before any post, names the file, and is left as it was', () => {
+  for (const body of ['{"message_id":"EX-OUT-1"}', '{"message_id":"EX-OUT-1"}\n{"message_id":"EX-OUT-2"}', '{"message_id":"EX-OUT-1"}\n\u0000']) {
+    const x = live(); mkdirSync(join(x.h, 'state')); const o = join(x.h, 'state', 'outbox.jsonl'); writeFileSync(o, body);
+    const r = run(x); assert.equal(r.status, 2, r.stderr); assert.ok(r.stderr.includes(o), r.stderr); assert.match(r.stderr, /does not end in a newline/); assert.deepEqual(r.calls, []);
+    assert.equal(readFileSync(o, 'utf8'), body); assert.equal(existsSync(join(x.h, 'state', 'outbox.pending', 'EX-OUT-20')), false);
+  }
+  const empty = live(); mkdirSync(join(empty.h, 'state')); writeFileSync(join(empty.h, 'state', 'outbox.jsonl'), '');
+  const r = run(empty); assert.equal(r.status, 0, r.stderr); assert.equal(readFileSync(join(empty.h, 'state', 'outbox.jsonl'), 'utf8').split('\n').length, 2);
+});
