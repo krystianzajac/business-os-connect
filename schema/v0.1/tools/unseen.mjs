@@ -6,9 +6,10 @@
 //        One gentle line for the morning summary when answers have been open N days or more (default 3); silent otherwise.
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from '../lib/main.js';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
@@ -125,7 +126,7 @@ export function morningLine(text, answers, now, days = 3, { asker, channels = []
   return head + bad;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [cmd, file] = process.argv.slice(2);
   const opt = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
   if (cmd === 'check' && file) {
