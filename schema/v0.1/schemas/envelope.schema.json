@@ -101,6 +101,12 @@
         "detail": {
           "type": "string",
           "maxLength": 500
+        },
+        "result_format": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$",
+          "description": "The format the result must come in, from schemas/results. Only with kind result."
         }
       }
     },
@@ -147,6 +153,25 @@
     "body_ref": {
       "type": "string",
       "format": "uri"
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "data"
+      ],
+      "description": "A result in a named format, from schemas/results. It is a claim, like the rest of the envelope.",
+      "properties": {
+        "format": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
+        },
+        "data": {
+          "type": "object"
+        }
+      }
     }
   },
   "allOf": [
@@ -235,6 +260,47 @@
         "required": [
           "due"
         ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "result"
+        ]
+      },
+      "then": {
+        "properties": {
+          "type": {
+            "const": "RESULT"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "expected_response": {
+            "type": "object",
+            "required": [
+              "result_format"
+            ]
+          }
+        },
+        "required": [
+          "expected_response"
+        ]
+      },
+      "then": {
+        "properties": {
+          "expected_response": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "result"
+              }
+            }
+          }
+        }
       }
     }
   ]
