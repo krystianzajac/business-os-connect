@@ -113,6 +113,14 @@ TOKEN="$(abos-gh-app token --repos repo-a --perms '{"issues":"write"}')"
 
 Do not add redirections such as `2>&1` or `>file` to a token command, and do not wrap it in a command that echoes its output: a wrong order prints the token once, and a printed token must be revoked (`abos-gh-app revoke`). `token` refuses to print to a terminal.
 
+Check your own repository for it, in CI or before a review. It should print nothing:
+
+```sh
+git grep -nE 'abos-gh-app( --profile [^ ]+)? token[^|)]*>' -- . ':!*/agent-github-app-auth/tests/*'
+```
+
+It finds a redirection on the same line as the token command. It does not see one on another line, or one around a script that calls the command.
+
 ### Isolated git config
 
 `GIT_CONFIG_GLOBAL` points at an agent-only file and `GIT_CONFIG_NOSYSTEM=1` ignores the system file, so no human or system credential helper (such as `osxkeychain` or another project's token helper) is ever consulted:
