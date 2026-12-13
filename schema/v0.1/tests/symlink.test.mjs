@@ -34,9 +34,8 @@ const tools = readdirSync(join(root, 'tools')).filter((f) => f.endsWith('.mjs'))
 const bare = (file) => { const r = spawnSync(process.execPath, [file], { encoding: 'utf8', cwd: tempDir('symlink-bare-'), input: '' }); return { status: r.status, says: Boolean(r.stdout || r.stderr) }; };
 
 test('every tool, run with no arguments through a link, ends as it does directly', () => {
-  // commit.mjs is fixed with its settle command (PR 17). Remove it from this list when that has merged.
-  const later = ['commit.mjs']; const folder = join(tempDir('symlink-all-'), 'tools'); symlinkSync(join(root, 'tools'), folder);
-  for (const f of tools.filter((x) => !later.includes(x))) assert.deepEqual(bare(join(folder, f)), bare(join(root, 'tools', f)), f);
+  const folder = join(tempDir('symlink-all-'), 'tools'); symlinkSync(join(root, 'tools'), folder);
+  for (const f of tools) assert.deepEqual(bare(join(folder, f)), bare(join(root, 'tools', f)), f);
 });
 
 test('every tool can be imported by a program that has no file of its own, and then runs nothing', () => {
