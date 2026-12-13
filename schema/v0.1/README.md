@@ -72,6 +72,28 @@ Four additions close gaps reported by a team running agents on long unattended l
 - **Checker heartbeat.** `checkerStatus(lastRunAt, interval, now)` returns `{ last_run_at, interval, stale }`; a checker that never ran is stale. `forwardCalendar(assessment, days, checker)` includes it and adds an action-level `checker_stale` exception when stale. The last run time must come from outside the checker (the file it writes, or the native scheduler's run log), or a dead checker keeps reporting itself alive.
 - **Register at creation.** `node tools/commit.mjs add --title T --owner P --due ISO --kind handoff|question|promise --ref REF --responsibilities FILE --occurrences FILE [--evidence TEXT]` (or `registerCommitment(fields, { responsibilities, occurrences })`) appends, in one call, a one-off responsibility (`RR-CMT-nnn`, rule `one_off`, `NOT_AUTOMATED` with the owner as fallback, `commitment: { kind, ref }`) and its `scheduled` occurrence. Both are validated first; an invalid record is refused and nothing is written. `unregisteredWork(liveWorkers, responsibilities, occurrences)` returns a `dropped_unregistered` action for each live worker (`{ id, description }`) with no open record whose commitment `ref` is its id: a task announced but never registered counts as dropped. The live worker list must also come from outside the workers.
 
+### Duties that close themselves
+
+When a job already performs a duty, the job records it as done: `node tools/commit.mjs settle --occurrence ID --evidence REF --responsibilities FILE --occurrences FILE [--now ISO]`. The record becomes `completed`, with that evidence. Use an `https` link, or `owner/repo@` and the full commit.
+
+Make the id when the job starts, and put `settle` last, after `&&`, so that it runs only if the job succeeded:
+
+```sh
+id="RR-OPS-001@$(TZ=Europe/London date +%F)"
+./refresh.sh && node tools/commit.mjs materialise --responsibilities R.json --occurrences O.json && node tools/commit.mjs settle --occurrence "$id" --evidence https://example.com/status --responsibilities R.json --occurrences O.json
+```
+
+A job that runs past midnight then closes the day it started on. **A retry uses the same id:** keep it with the job and pass it on, because making it again could name the next day. If the scheduler can start a job late, take the date from the scheduled time, not from the clock. Use the duty's own time zone, and evidence that shows this run, such as its log page or commit.
+
+It refuses, writes nothing and exits 1 unless all of these are true:
+
+- The responsibility is valid, `AUTOMATED` and not `protected`. Marking a duty `AUTOMATED` is how its owner allows this.
+- There is exactly one record with that id, it is valid, and its period has opened.
+- No other record uses its `dispatch_key`.
+- The record is `scheduled`, `due`, `running` or `missed`. `blocked`, `awaiting_authority` and `unknown` need a person first.
+
+Running it again with the same evidence changes nothing. Two limits: it checks the form of the evidence, not what is behind it, and it cannot tell which job is calling.
+
 Rule kinds are `calendar`, `business_day` (the nth business day, Monday to Friday, or the nth from month end, with optional months and holidays), `fixed_date` (needs `verified_by`, and is refused while the jurisdiction is `unknown`; statutory dates are never invented), `relative` (an event plus an offset), `event` and `one_off`. `calendar` supports only part of RFC 5545: `FREQ=DAILY|WEEKLY|MONTHLY` with `INTERVAL`, `BYDAY` (ordinals such as `-1FR` for MONTHLY) and `BYMONTHDAY` (negative counts from month end; a day that a month lacks is skipped). Due times are local wall-clock times (`due_time`, default 17:00) and are converted through the runtime's IANA data, so they are correct across DST changes. Lead times are subtracted as elapsed time.
 
 ## Access inventory
