@@ -6,7 +6,10 @@
 # Never posts twice: the id is reserved (state/outbox.pending/ID, made atomically) before posting and the
 # reservation is kept, so a retry after a failed or uncertain post is refused until someone checks the thread.
 #
-# usage: abos-post REPO NUMBER --id MSG_ID --to P1[,P2] --type TYPE --text FILE
+# --id next takes the next free number of your prefix (ABOS_ID_PREFIX or ~/.ai-business-os/config/id-prefix), so sessions that
+# post at the same time never take the same id. It reads the posted comment back, compares all of it and prints "ID URL"; an explicit id prints "URL".
+#
+# usage: abos-post REPO NUMBER --id MSG_ID|next --to P1[,P2] --type TYPE --text FILE
 #                  [--cc P1,P2] [--in-reply-to ID1,ID2] [--subject URL]
 #                  [--expect none|ack|decision|answer|result] [--due ISO] [--label TEXT]
 #                  [--from PRINCIPAL] [--dry-run]
@@ -15,6 +18,7 @@ umask 077
 HOME_DIR="${ABOS_HOME:-$HOME/.ai-business-os}"
 BROKER="${ABOS_GH_BROKER:-$HOME/.ai-business-os/bin/abos-gh-app}"
 ENVTOOL="${ABOS_ENVELOPE_TOOL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/envelope.mjs}"
+NEXTTOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/next-id.mjs"
 OWNER="${ABOS_POST_OWNER:-$(cat "${ABOS_HOME:-$HOME/.ai-business-os}/config/owner" 2>/dev/null || true)}"; [ -n "$OWNER" ] || { echo "abos-post: set ABOS_POST_OWNER or ~/.ai-business-os/config/owner" >&2; exit 2; }
 OUTBOX="$HOME_DIR/state/outbox.jsonl"
 PENDING="$HOME_DIR/state/outbox.pending"
@@ -22,7 +26,8 @@ die() { echo "abos-post: $*" >&2; exit 2; }
 [[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || die "owner must be a GitHub account name (letters, digits and hyphens)"
 
 repo="${1:-}"; num="${2:-}"; shift 2 || die "usage: abos-post REPO NUMBER --id ... --to ... --type ... --text FILE"
-[[ "$repo" =~ ^[A-Za-z0-9._-]+$ && "$num" =~ ^[0-9]+$ ]] || die "REPO (name only) and NUMBER required"
+[[ "$repo" =~ ^[A-Za-z0-9._-]+$ && "$num" =~ ^0*([1-9][0-9]*)$ ]] || die "REPO (name only) and NUMBER required"
+num="${BASH_REMATCH[1]}" # 3 and 03 are one thread
 from=""; id=""; to=""; cc=""; type=""; irt=""; subject=""; expect="none"; due=""; label=""; text=""; dry=0
 while [ $# -gt 0 ]; do
   if [ "$1" = --dry-run ]; then dry=1; shift; continue; fi
@@ -39,6 +44,13 @@ done
 [ -n "$id" ] && [ -n "$to" ] && [ -n "$type" ] && [ -f "$text" ] || die "--id, --to, --type and --text FILE are required"
 [ ! -L "$text" ] || die "--text must be a regular file, not a symbolic link"
 [ -f "$ENVTOOL" ] || die "envelope tool not found at $ENVTOOL (set ABOS_ENVELOPE_TOOL)"
+next=0; if [ "$id" = next ]; then
+  next=1; prefix="${ABOS_ID_PREFIX:-$(cat "$HOME_DIR/config/id-prefix" 2>/dev/null || true)}"
+  [ -n "$prefix" ] || die "--id next needs a prefix: set ABOS_ID_PREFIX or $HOME_DIR/config/id-prefix"
+  [[ "$prefix" =~ ^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$ ]] || die "the id prefix must be letters, digits and single hyphens"
+  id="$prefix-0" # stands in while the message is checked, so a refused message uses no number
+  n=0; while [[ ",$irt," == *",$id,"* ]]; do n=$((n + 1)); id="$prefix-$n"; done # never an id this message answers
+fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
 # The text is read once: the copy is what is checked and what is posted.
 cat -- "$text" > "$W/text" || die "cannot read --text $text"
@@ -50,7 +62,8 @@ if [ -e "$OUTBOX" ] || [ -L "$OUTBOX" ]; then
   # A last line with no newline would be joined to the next record appended: refuse, never repair it here.
   [ ! -s "$OUTBOX" ] || [ "$(tail -c 1 "$OUTBOX" | od -An -tx1 | tr -d ' \n')" = 0a ] || die "outbox $OUTBOX does not end in a newline; not posted (repair it first)"
   sent=$(jq -Rr --arg id "$id" 'select(test("\\S")) | (try fromjson catch error("line")) | if type == "object" then . else error("line") end | select(.message_id == $id) | "sent"' "$OUTBOX" 2>/dev/null) || die "outbox $OUTBOX cannot be read whole; not posted (repair it first)"
-  [ -z "$sent" ] || die "message_id $id was already sent (retries must not re-post)"
+  # With next, $id is still the stand-in: an earlier message may have that id, and it is not the one being sent.
+  [ "$next" -eq 1 ] || [ -z "$sent" ] || die "message_id $id was already sent (retries must not re-post)"
 fi
 
 # A tool that says nothing has checked nothing.
@@ -58,6 +71,7 @@ check() { local said; said=$(node "$ENVTOOL" text "$1") && [ "$said" = ok ] || d
 check "$W/text" "text"
 
 printf '%s' "$label" > "$W/label"; check "$W/label" "label"
+render() {
 jq -n --arg id "$id" --arg from "$from" --arg to "$to" --arg cc "$cc" --arg type "$type" --arg irt "$irt" \
       --arg subject "$subject" --arg expect "$expect" --arg due "$due" --arg label "$label" \
       --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
@@ -68,21 +82,42 @@ jq -n --arg id "$id" --arg from "$from" --arg to "$to" --arg cc "$cc" --arg type
   + (if $irt == "" then {} else { in_reply_to: list($irt) } end)
   + (if $subject == "" then {} else { subject_ref: $subject } end)
   + (if $due == "" then {} else { due: $due } end)
-  + (if $label == "" then {} else { label: $label } end)' > "$W/env.json"
+  + (if $label == "" then {} else { label: $label } end)' > "$W/env.json" || die "envelope not built; not posted"
 node "$ENVTOOL" render "$W/env.json" > "$W/block.md" || die "envelope invalid; not posted"
 [ "$(grep -c '^<!-- connect-envelope v0\.1 -->$' "$W/block.md")" = 1 ] && grep -qF "\"message_id\": \"$id\"" "$W/block.md" || die "envelope not rendered; not posted"
-{ cat "$W/text"; printf '\n\n'; cat "$W/block.md"; } > "$W/body.md"
+{ cat "$W/text"; printf '\n\n'; cat "$W/block.md"; } > "$W/body.md" || die "message not built; not posted"
+}
+# Line endings and blank lines at the end may change on the way; a line that ends must still end.
+same() { node -e 'const [a, b] = process.argv.slice(1).map((f) => require("node:fs").readFileSync(f, "utf8").replace(/\r\n?/g, "\n").replace(/\n+$/, "")); process.exit(a === b ? 0 : 1)' "$1" "$2"; }
+nextid() { STATE="$HOME_DIR/state" PREFIX="${prefix:-}" node "$NEXTTOOL" "$1" "$repo" "$num" "$W/env.json" "$W/text"; }
+render
+if [ "$next" -eq 1 ]; then
+  if [ "$dry" -eq 1 ]; then verb=peek; else verb=reserve; fi
+  id=$(nextid "$verb") && [[ "$id" =~ ^"$prefix"-[1-9][0-9]*$ ]] || die "no id taken; not posted"
+  # Nothing has been posted yet, so a message that fails here gives its number back.
+  ( render ) || { [ "$dry" -eq 1 ] || rm -f "$PENDING/$id"; exit 2; }
+fi
 reserved="$PENDING/$id"
 recover="check the thread for message_id $id; only if it is not there, delete $reserved and retry"
-[ ! -e "$reserved" ] || die "message_id $id was already attempted (pending file $reserved); retries must not re-post: $recover"
+[ "$next" -eq 0 ] || recover="check the thread for message_id $id; only if it is not there, delete $reserved and retry with --id $id"
+[ "$next" -eq 1 ] || [ ! -e "$reserved" ] || die "message_id $id was already attempted (pending file $reserved); retries must not re-post: $recover"
+[ "$next" -eq 0 ] || [ "$dry" -eq 0 ] || echo "abos-post: $id is the next id now; a dry run has not reserved it" >&2
 if [ "$dry" -eq 1 ]; then cat "$W/body.md"; exit 0; fi
-mkdir -p "$PENDING"
+if [ "$next" -eq 0 ]; then
+mkdir -p "$PENDING"; mark=$(nextid fingerprint) || die "message not fingerprinted; not posted"
 # noclobber creates the file only if it does not exist (O_EXCL): of two senders of one id, one goes on.
-( set -o noclobber; date -u +%Y-%m-%dT%H:%M:%SZ > "$reserved" ) 2>/dev/null || die "message_id $id is already being sent or was attempted (pending file $reserved); retries must not re-post: $recover"
+( set -o noclobber; printf '%s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mark" > "$reserved" ) 2>/dev/null || die "message_id $id is already being sent or was attempted (pending file $reserved); retries must not re-post: $recover"
+fi
 # gh issue comment posts to issues and pull requests alike, so there is no second attempt that could post twice.
 url=$("$BROKER" gh issue comment "$num" --repo "$OWNER/$repo" --body-file "$W/body.md") || {
   echo "abos-post: posting $id failed or its result is unknown. The id stays reserved (pending file $reserved), so a retry cannot post twice: $recover" >&2; exit 1; }
 mkdir -p "$(dirname "$OUTBOX")"
 jq -c -n --arg id "$id" --arg url "$url" --arg repo "$repo" --arg num "$num" --slurpfile e "$W/env.json" \
   '{message_id: $id, url: $url, repo: $repo, number: ($num|tonumber), sent_at: $e[0].created_at, expected: $e[0].expected_response.kind, due: ($e[0].due // null), to: $e[0].to}' >> "$OUTBOX"
-echo "$url"
+[ "$next" -eq 1 ] || { echo "$url"; exit 0; }
+echo "$id $url"
+comment="${url##*#issuecomment-}"
+if [[ "$comment" =~ ^[0-9]+$ ]]; then for wait in 0 1 2; do
+  sleep "$wait"; if "$BROKER" gh api "repos/$OWNER/$repo/issues/comments/$comment" --jq .body > "$W/back" 2>/dev/null && same "$W/back" "$W/body.md"; then exit 0; fi
+done; fi
+echo "abos-post: posted as $id ($url), but the whole message could not be read back. It is recorded as sent: check the thread, do not post it again" >&2; exit 1
