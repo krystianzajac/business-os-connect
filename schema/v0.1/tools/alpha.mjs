@@ -12,7 +12,7 @@
 //   <comment> needs id, user.login, user.id, created_at, updated_at, html_url, body.
 // DIR.json:      { "principals": { "agent:x": [ { "login": "...", "user_id": 123 } ] } }
 // STATE.json:    first-seen store, created if missing. Fixture runs must use a fixture state.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync, existsSync } from 'node:fs';
 import { extract, validate } from './envelope.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -128,7 +128,7 @@ export function project(rows, { snapshot, now, maxSourceAgeMinutes }) {
 
 function arg(name, dflt) { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : dflt; }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const now = arg('now', new Date().toISOString().replace(/\.\d+Z$/, 'Z'));
   const statePath = arg('state');
   let snapshot;
