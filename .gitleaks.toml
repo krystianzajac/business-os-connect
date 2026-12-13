@@ -1,0 +1,8 @@
+# Secret scan rules for .github/secret-scan.sh: the gitleaks defaults, plus the exceptions below.
+# An exception is one exact text in one exact file, for one rule, with its reason. No path or pattern wildcards:
+# each entry sets condition = "AND", and every regex is anchored with \A and \z.
+# There are none in this repository.
+title = "Secret scan"
+
+[extend]
+useDefault = true
