@@ -58,7 +58,10 @@ const awaits = (env) => (env.expected_response ? env.expected_response.kind !== 
 const QUIET = ['ACK', 'ACCEPT', 'STATUS', 'EVENT'];
 /** The replies that complete a request, by what it expects. Any other reply leaves it in progress. */
 const COMPLETES = { result: ['RESULT', 'REJECT'], answer: ['RESPONSE', 'RESULT', 'REJECT'], decision: ['RESPONSE', 'ACCEPT', 'REJECT'], ack: ['ACK', 'ACCEPT', 'REJECT', 'RESPONSE', 'RESULT'] };
-const ENDS = (env, reply) => (env.expected_response ? COMPLETES[env.expected_response.kind] || [] : ['RESULT', 'RESPONSE', 'REJECT']).includes(reply.type);
+/** The format a request wants its result in, and why a RESULT does not meet it, or null. Both come from envelopes that passed validate(), so a name is a known one. */
+const wants = (env) => env.expected_response?.result_format ?? null;
+const misses = (env, reply) => (reply.type === 'RESULT' && wants(env) && reply.result?.format !== wants(env) ? `asked for ${wants(env)}, got ${reply.result?.format ?? 'no format'}` : null);
+const ENDS = (env, reply) => !misses(env, reply) && (env.expected_response ? COMPLETES[env.expected_response.kind] || [] : ['RESULT', 'RESPONSE', 'REJECT']).includes(reply.type);
 /** Payload-influenced text made safe to print: only allowed characters, and short. */
 const plain = (s, ok, max) => String(s ?? '').replace(ok, '').slice(0, max);
 export const reasonOf = (s) => plain(s, /[^\w /.:'",()-]/g, 160);
@@ -140,7 +143,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   const pending = sure.filter((p) => p.env.to.includes(principal) && awaits(p.env) && !ended(p))
     .map((p) => ({ started: started(p), ...p })).map(({ started, env, rec, attribution }) => ({ started, expires_at: env.expires_at,
       message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, due: env.due ?? null,
-      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || null, attribution,
+      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(wants(env) ? { result_format: wants(env) } : {}),
     }));
   // Replied to but not finished: in progress, which starts nothing.
   const row = ({ started, expires_at, ...rest }) => rest;
@@ -150,8 +153,10 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   const expired = pending.filter((p) => !p.started && over(p)).map((p) => ({ ...row(p), expires_at: p.expires_at }));
   const items = waiting.filter(may); const no_wake = waiting.filter((i) => !may(i)); const in_progress = pending.filter((p) => p.started).map(row);
   // An outcome that expects no reply is still unread until its recipient acknowledges it (a verified reply naming its id).
+  // A result in another format than my request named is shown as refused: it did not finish that request.
+  const refusal = (env) => sure.filter((q) => q.env.from === principal && q.env.to.includes(env.from) && (env.in_reply_to || []).includes(q.env.message_id)).map((q) => misses(q.env, env)).find(Boolean);
   const unread = sure.filter((p) => p.env.to.includes(principal) && !QUIET.includes(p.env.type) && !awaits(p.env) && !repliesFor(p).some((r) => meant(p, r) === 'this'))
-    .map(({ env, rec, attribution }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution }))
+    .map(({ env, rec, attribution }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(env.result ? { result_format: env.result.format } : {}), ...(refusal(env) ? { refused: refusal(env) } : {}) }))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   // An edited one is shown whatever it says now, until a reply newer than the edit.
   const after = ({ env, rec }) => answered(env.message_id, rec, env.from) && (!edited(rec) || repliesTo(env.message_id, rec, env.from).some((r) => Date.parse(r.rec.created_at) > Date.parse(rec.updated_at)));
@@ -195,7 +200,7 @@ if (isMain) {
   }
   if (!argv.includes('--json')) for (const i of r.no_wake) console.log(['NO WAKE', `${i.overdue ? 'OVERDUE ' : ''}${i.due || '-'}`, i.from, i.type, i.message_id, i.attribution, i.url || '-'].join('\t'));
   if (!argv.includes('--json')) for (const i of r.expired) console.log(['EXPIRED', i.expires_at, i.from, i.type, i.message_id, i.attribution, i.url || '-'].join('\t'));
-  if (!argv.includes('--json')) for (const u of r.unread) console.log(['UNREAD', u.created_at, u.from, u.type, u.message_id, u.attribution, u.url || '-'].join('\t'));
+  if (!argv.includes('--json')) for (const u of r.unread) console.log(['UNREAD', u.created_at, u.from, u.type, u.message_id, u.attribution, u.url || '-', ...(u.refused ? [`REFUSED: ${u.refused}`] : [])].join('\t'));
   if (!argv.includes('--json')) for (const u of r.in_progress) console.log(['IN PROGRESS', u.due || '-', u.from, u.type, u.message_id, u.attribution, u.url || '-'].join('\t'));
   if (!argv.includes('--json')) for (const u of r.unverified) console.log(['UNVERIFIED', u.author, u.reason, u.url || '-'].join('\t'));
   if (!argv.includes('--json')) for (const u of r.reused) console.log(['REUSED ID', u.message_id, ...u.posts.map((p) => `${p.author} ${p.attribution} ${p.url || '-'}`)].join('\t'));

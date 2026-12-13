@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { withLock } from '../lib/lock.js';
 
-/** What makes two messages the same: where, who, what kind and the text. Not the id, the times or the label. */
-export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo, number, e.from, e.to, e.cc ?? [], e.type, e.in_reply_to ?? [], e.subject_ref ?? '', text])).digest('hex');
+/** What makes two messages the same: where, who, what kind, the text and any result. Not the id, the times or the label. */
+export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo, number, e.from, e.to, e.cc ?? [], e.type, e.in_reply_to ?? [], e.subject_ref ?? '', text, ...(e.result ? [e.result] : [])])).digest('hex');
 
 function scan(state, prefix, mark) {
   const outbox = join(state, 'outbox.jsonl'); const pending = join(state, 'outbox.pending');

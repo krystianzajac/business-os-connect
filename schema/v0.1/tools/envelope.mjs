@@ -9,17 +9,32 @@
 //   node tools/envelope.mjs extract <comment.md>       (structured block -> JSON)
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isInstant } from '../lib/instant.js';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
-const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
+const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false, verbose: true });
 addFormats(ajv);
 ajv.addSchema(load('vocabulary.schema.json'));
 const schemaCheck = ajv.compile(load('envelope.schema.json'));
+// The result formats, by name. A name from a message is only looked up here, never made into a path.
+const formats = new Map(readdirSync(join(here, 'schemas/results')).filter((f) => f.endsWith('.schema.json')).sort().map((f) => [f.slice(0, -'.schema.json'.length), ajv.compile(load(`results/${f}`))]));
+const unknownFormat = `is not a known result format (known: ${[...formats.keys()].join(', ')})`;
+
+/** What is wrong with a result's data, naming the field. The reader prints these, so they hold the format's own words and never the message's. */
+function resultErrors({ format, data }) {
+  const check = formats.get(format); if (!check) return [`/result/format ${unknownFormat}`];
+  const raw = JSON.stringify(data); if (raw.includes('```') || hasMarker(raw)) return ['/result/data must not contain a code fence or an envelope marker'];
+  if (check(data)) return [];
+  return check.errors.filter((e) => e.keyword !== 'if').map((e) => { const at = `/result/data${e.instancePath}`;
+    if (e.keyword === 'required') return `${at}/${e.params.missingProperty} is missing`;
+    if (e.keyword === 'additionalProperties') return `${at} has a field outside the format (allowed: ${Object.keys(e.parentSchema?.properties ?? {}).join(', ')})`;
+    if (e.keyword === 'enum') return `${at} must be one of ${e.params.allowedValues.join(', ')}`;
+    return `${at} ${e.message}`; });
+}
 
 /**
  * Validate an envelope. `received` is the trusted adapter context:
@@ -37,6 +52,9 @@ export function validate(env, received) {
   for (const k of ['created_at', 'due', 'expires_at']) if (typeof env[k] === 'string' && !isInstant(env[k])) errors.push(`/${k} must be an RFC 3339 time such as 2026-01-10T11:55:00Z`);
   if (typeof env.created_at === 'string' && typeof env.expires_at === 'string' && !(Date.parse(env.expires_at) > Date.parse(env.created_at))) errors.push('/expires_at must be after created_at');
   if (typeof env.created_at === 'string' && typeof env.due === 'string' && !(Date.parse(env.due) > Date.parse(env.created_at))) errors.push('/due must be after created_at');
+  const isObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+  if (isObject(env.result) && isObject(env.result.data)) errors.push(...resultErrors(env.result));
+  if (isObject(env.expected_response) && env.expected_response.result_format !== undefined && !formats.has(env.expected_response.result_format)) errors.push(`/expected_response/result_format ${unknownFormat}`);
   if (Array.isArray(env.in_reply_to) && env.in_reply_to.includes(env.message_id)) errors.push('/in_reply_to must not reference itself');
   if (Array.isArray(env.to) && env.to.includes(env.from)) errors.push('/to must not include the sender');
 
