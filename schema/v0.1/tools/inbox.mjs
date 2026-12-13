@@ -82,6 +82,15 @@ function unreadableIn(body) {
   return why === null ? [] : marks.map((_, n) => ({ ...claims(n), reason: reasonOf(why) || 'invalid envelope' }));
 }
 
+/** Which requests my own post claims to answer, when it has the shape abos-post writes but its block is not valid. It ends nothing; it only shows that they were started. */
+function claimed(body, principal) {
+  const strings = (x) => [x].flat().filter((s) => typeof s === 'string'); const { envelope: e } = extract(lines(body));
+  // JSON that does not parse is read field by field.
+  const field = (k) => [...(new RegExp(`"${k}"\\s*:\\s*(\\[[^\\]]*\\]|"[^"]*")`).exec(body)?.[1] ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+  const env = e === undefined ? { from: field('from')[0], to: field('to'), in_reply_to: field('in_reply_to') } : { from: e?.from, to: strings(e?.to), in_reply_to: strings(e?.in_reply_to) };
+  return env.from === principal ? [env] : [];
+}
+
 const authorOf = (rec) => plain(rec.user.login, /[^\w.[\]-]/g, 60) || 'unknown';
 
 /** Whether a row's sender is one the directory lets start `principal`. */
@@ -112,7 +121,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
     const { envelope: env } = soleFinal(rec.body) ? extract(lines(rec.body)) : {};
     // My account, also before it was verified as mine: such a reply ends nothing, but its request has been seen.
     const mine = () => !unsure && directory.principals[principal].some((i) => i.login === rec.user.login && i.user_id === rec.user.id);
-    if (!env || !validate(env).valid) { if (!soleFinal(rec.body) && mine()) loose.push(...blocksIn(rec.body).filter((b) => b && b.from === principal && validate(b).valid).map((b) => ({ env: b, rec }))); continue; }
+    if (!env || !validate(env).valid) { if (mine()) loose.push(...(soleFinal(rec.body) ? claimed(rec.body, principal) : blocksIn(rec.body).filter((b) => b && b.from === principal && validate(b).valid)).map((b) => ({ env: b, rec }))); continue; }
     const p = { env, rec, attribution: attribute(rec, env.from, directory), same: JSON.stringify([rec.user.id, rec.user.login, rec.body]) };
     if (p.attribution === 'verified' && edited(rec)) p.attribution = 'edited';
     if (p.attribution !== 'verified' && env.from === principal && mine()) loose.push(p);
@@ -154,9 +163,10 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   const items = waiting.filter(may); const no_wake = waiting.filter((i) => !may(i)); const in_progress = pending.filter((p) => p.started).map(row);
   // An outcome that expects no reply is still unread until its recipient acknowledges it (a verified reply naming its id).
   // A result in another format than my request named is shown as refused: it did not finish that request.
-  const refusal = (env) => sure.filter((q) => q.env.from === principal && q.env.to.includes(env.from) && (env.in_reply_to || []).includes(q.env.message_id)).map((q) => misses(q.env, env)).find(Boolean);
+  // Only with the request it answers: mine, to its sender, posted before it and, when I used the id more than once, the one it names.
+  const refusal = (p) => sure.filter((q) => q.env.from === principal && q.env.to.includes(p.env.from) && (p.env.in_reply_to || []).includes(q.env.message_id) && later(p.rec, q.rec) === true && meant(q, p) === 'this').map((q) => misses(q.env, p.env)).find(Boolean);
   const unread = sure.filter((p) => p.env.to.includes(principal) && !QUIET.includes(p.env.type) && !awaits(p.env) && !repliesFor(p).some((r) => meant(p, r) === 'this'))
-    .map(({ env, rec, attribution }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(env.result ? { result_format: env.result.format } : {}), ...(refusal(env) ? { refused: refusal(env) } : {}) }))
+    .map((p) => ({ ...p, refused: refusal(p) })).map(({ env, rec, attribution, refused }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(env.result ? { result_format: env.result.format } : {}), ...(refused ? { refused } : {}) }))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   // An edited one is shown whatever it says now, until a reply newer than the edit.
   const after = ({ env, rec }) => answered(env.message_id, rec, env.from) && (!edited(rec) || repliesTo(env.message_id, rec, env.from).some((r) => Date.parse(r.rec.created_at) > Date.parse(rec.updated_at)));

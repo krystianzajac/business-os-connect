@@ -13,11 +13,13 @@ import { withLock } from '../lib/lock.js';
 const LAST_PART = 24;
 
 /**
- * What makes two messages the same: where, who, what kind, the text and any result. Not the id, the times or the label.
+ * What makes two messages the same: where, who, what kind, the text, any result and the format asked for. Not the id, the times or the label.
  * One thread or one list of people written in two ways is still the same: case of REPO, order. abos-post drops zeros before NUMBER.
  */
-export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo.toLowerCase(), number, e.from, sorted(e.to), sorted(e.cc), e.type, sorted(e.in_reply_to), e.subject_ref ?? '', text, ...(e.result ? [e.result] : [])])).digest('hex');
+export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo.toLowerCase(), number, e.from, sorted(e.to), sorted(e.cc), e.type, sorted(e.in_reply_to), e.subject_ref ?? '', text, ...(e.result || e.expected_response?.result_format ? [ordered(e.result ?? null), e.expected_response?.result_format ?? null] : [])])).digest('hex');
 
+/** The same data with its fields in one order, so that their order in the file does not matter. */
+const ordered = (x) => (Array.isArray(x) ? x.map(ordered) : x && typeof x === 'object' ? Object.keys(x).sort().map((k) => [k, ordered(x[k])]) : x);
 const sorted = (list) => [...(list ?? [])].sort();
 
 /** One above the highest number sent or reserved under this prefix. Numbers are exact at any length. */

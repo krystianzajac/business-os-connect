@@ -37,11 +37,13 @@
         "required": [
           "severity",
           "file",
-          "summary"
+          "summary",
+          "disposition"
         ],
         "properties": {
           "severity": {
             "enum": [
+              "critical",
               "high",
               "medium",
               "low"
@@ -62,6 +64,15 @@
             "minLength": 1,
             "maxLength": 1000,
             "description": "What is wrong, and when it happens."
+          },
+          "disposition": {
+            "enum": [
+              "must_fix",
+              "fixed",
+              "follow_up",
+              "out_of_scope"
+            ],
+            "description": "must_fix: before this can be accepted. fixed: checked as closed on this head. follow_up: real, but does not block this. out_of_scope: outside what this review was asked to check. Not an approval of the risk."
           }
         }
       }
@@ -93,7 +104,49 @@
         "properties": {
           "findings": {
             "type": "array",
-            "minItems": 1
+            "minItems": 1,
+            "contains": {
+              "type": "object",
+              "properties": {
+                "disposition": {
+                  "const": "must_fix"
+                }
+              },
+              "required": [
+                "disposition"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "accept"
+          }
+        },
+        "required": [
+          "verdict"
+        ]
+      },
+      "then": {
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "disposition": {
+                  "enum": [
+                    "fixed",
+                    "follow_up",
+                    "out_of_scope"
+                  ]
+                }
+              }
+            }
           }
         }
       }
