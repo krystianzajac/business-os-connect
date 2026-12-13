@@ -9,25 +9,39 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { withLock } from '../lib/lock.js';
 
-/** What makes two messages the same: where, who, what kind, the text and any result. Not the id, the times or the label. */
-export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo, number, e.from, e.to, e.cc ?? [], e.type, e.in_reply_to ?? [], e.subject_ref ?? '', text, ...(e.result ? [e.result] : [])])).digest('hex');
+// The last part of an id holds at most 24 characters (schemas/vocabulary.schema.json, messageId).
+const LAST_PART = 24;
 
+/**
+ * What makes two messages the same: where, who, what kind, the text and any result. Not the id, the times or the label.
+ * One thread or one list of people written in two ways is still the same: case of REPO, order. abos-post drops zeros before NUMBER.
+ */
+export const fingerprint = (repo, number, e, text) => createHash('sha256').update(JSON.stringify([repo.toLowerCase(), number, e.from, sorted(e.to), sorted(e.cc), e.type, sorted(e.in_reply_to), e.subject_ref ?? '', text, ...(e.result ? [e.result] : [])])).digest('hex');
+
+const sorted = (list) => [...(list ?? [])].sort();
+
+/** One above the highest number sent or reserved under this prefix. Numbers are exact at any length. */
 function scan(state, prefix, mark) {
   const outbox = join(state, 'outbox.jsonl'); const pending = join(state, 'outbox.pending');
   const sent = existsSync(outbox) ? readFileSync(outbox, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l).message_id) : [];
   const held = existsSync(pending) ? readdirSync(pending) : [];
   for (const id of held) if (readFileSync(join(pending, id), 'utf8').split('\n')[1] === mark) throw new Error(`the same message was already sent or attempted as ${id} (pending file ${join(pending, id)}); check the thread for message_id ${id}. To send it again on purpose, give a new explicit --id`);
-  const numbers = [...sent, ...held].filter((id) => typeof id === 'string' && id.startsWith(`${prefix}-`)).map((id) => id.slice(prefix.length + 1)).filter((s) => /^[0-9]{1,9}$/.test(s)).map(Number);
-  return numbers.reduce((a, b) => Math.max(a, b), 0) + 1;
+  const numbers = [...sent, ...held].filter((id) => typeof id === 'string' && id.startsWith(`${prefix}-`)).map((id) => id.slice(prefix.length + 1)).filter((s) => /^[0-9]+$/.test(s)).map(BigInt);
+  return numbers.reduce((a, b) => (a > b ? a : b), 0n) + 1n;
 }
 
-export const peek = (state, prefix, mark) => `${prefix}-${scan(state, prefix, mark)}`;
+const idOf = (prefix, n) => {
+  const id = `${prefix}-${n}`;
+  if (id.split('-').slice(2).join('-').length > LAST_PART) throw new Error(`no free number left under the prefix ${prefix}: ${n} would make the id too long. Use another prefix`);
+  return id;
+};
+export const peek = (state, prefix, mark) => idOf(prefix, scan(state, prefix, mark));
 
 function reserveOnce(state, prefix, mark) {
   const pending = join(state, 'outbox.pending'); mkdirSync(pending, { recursive: true, mode: 0o700 });
   return withLock(pending, () => {
-    for (let n = scan(state, prefix, mark); ; n += 1) {
-      const id = `${prefix}-${n}`;
+    for (let n = scan(state, prefix, mark); ; n += 1n) {
+      const id = idOf(prefix, n);
       // An explicit --id takes no lock, so it can take this number meanwhile: wx creates the file only if it is not there.
       try { writeFileSync(join(pending, id), `${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}\n${mark}\n`, { flag: 'wx', mode: 0o600 }); return id; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
