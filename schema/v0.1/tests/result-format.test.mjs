@@ -126,6 +126,10 @@ test('my own result that cannot be read shows its request was started; nobody el
     assert.deepEqual(places(at({ body: b, user: { login: 'example-boss[bot]', id: 22 } })), [1, 0], `${why}, another account`);
     assert.deepEqual(places(at({ body: b.replaceAll('EX-REQ-1', 'EX-REQ-2') })), [1, 0], `${why}, another request`);
     assert.deepEqual(places(at({ body: b.replaceAll(ME, 'agent:example-other') })), [1, 0], `${why}, another name`);
+    const words = `"from": "${ME}", "to": ["${BOSS}"], "in_reply_to": ["EX-REQ-1"]`; const elsewhere = b.replaceAll('EX-REQ-1', 'EX-REQ-2');
+    assert.deepEqual(places(at({ body: `${words}\n\n${elsewhere}` })), [1, 0], `${why}, the request named only in the prose`);
+    assert.deepEqual(places(at({ body: `  "in_reply_to": ["EX-REQ-2"],\n\n${b}` })), [0, 1], `${why}, another request named in the prose`);
+    assert.deepEqual(places(at({ body: elsewhere.replace('  "message_id"', `  "result": {\n    "data": {\n      ${words}\n    }\n  },\n  "message_id"`) })), [1, 0], `${why}, the request named only inside its data`);
     assert.deepEqual(places(at({ body: b, created_at: '2026-01-10T08:00:00Z', updated_at: '2026-01-10T08:00:00Z' })), [1, 0], `${why}, before the request`);
   }
 });
