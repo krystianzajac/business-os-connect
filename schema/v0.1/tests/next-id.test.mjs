@@ -98,6 +98,11 @@ test('an earlier explicit id that ends in 0 does not stop the next one', () => {
   const reply = post(h, { args: ['--in-reply-to', 'EX-NEXT-0,EX-NEXT-00'] }); assert.equal(reply.status, 0, reply.stderr); assert.match(reply.stdout, /^EX-NEXT-2 /);
   const again = post(h, { id: 'EX-NEXT-0' }); assert.equal(again.status, 2); assert.match(again.stderr, /already sent/);
 });
+test('with the longest prefix, a reply to any of its ids is allowed', () => {
+  const p = 'EX-NEXT-ABCDEFGHIJKLMNOPQRSTUV';
+  for (const irt of [`${p}-0`, `${p}-2`, `${p}-0,${p}-1,${p}-2`]) { const r = post(home({ prefix: p }), { args: ['--in-reply-to', irt, '--dry-run'] }); assert.equal(r.status, irt.includes('-1') ? 2 : 0, `${irt}: ${r.stderr}`); }
+  const r = post(home({ prefix: p, sent: [0, 1, 2].map((i) => `${p}-${i}`) }), { args: ['--in-reply-to', `${p}-0,${p}-1,${p}-2`] }); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`^${p}-3 `));
+});
 test('the same message is the same however its issue number, repository or list of people is written', () => {
   const h = home(); const text = 'One thread.\n'; const cc = (v) => ['--cc', v]; assert.equal(post(h, { text, args: cc('agent:example-a,agent:example-b') }).status, 0);
   for (const o of [{ number: '03' }, { number: '0003' }, { repo: 'Example-Repo' }, { args: cc('agent:example-b,agent:example-a') }]) {

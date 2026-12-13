@@ -49,7 +49,7 @@ next=0; if [ "$id" = next ]; then
   [ -n "$prefix" ] || die "--id next needs a prefix: set ABOS_ID_PREFIX or $HOME_DIR/config/id-prefix"
   [[ "$prefix" =~ ^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$ ]] || die "the id prefix must be letters, digits and single hyphens"
   id="$prefix-0" # stands in while the message is checked, so a refused message uses no number
-  while [[ ",$irt," == *",$id,"* ]]; do id="${id}0"; done # never an id this message answers
+  n=0; while [[ ",$irt," == *",$id,"* ]]; do n=$((n + 1)); id="$prefix-$n"; done # never an id this message answers
 fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
 # The text is read once: the copy is what is checked and what is posted.
