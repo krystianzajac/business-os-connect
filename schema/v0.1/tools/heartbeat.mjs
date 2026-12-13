@@ -8,11 +8,12 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseInstant, isInstant } from '../lib/instant.js';
 import { withLock } from '../lib/lock.js';
+import { isMain } from '../lib/main.js';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
@@ -198,7 +199,7 @@ export function ingest(logFile, admitFn) {
   }, 'the receipts log is being written by another process');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [cmd, file, ...rest] = process.argv.slice(2);
   const opt = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
   const read = (f) => { try { return readFileSync(f, 'utf8'); } catch (e) { console.error(`heartbeat: cannot read ${f} (${e.code || e.message})`); process.exit(2); } };

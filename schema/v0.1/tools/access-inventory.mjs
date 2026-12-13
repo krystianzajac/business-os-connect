@@ -3,8 +3,8 @@
 // Secret values are never collected: only counts, flags and permission levels appear in data.
 //
 //   node tools/access-inventory.mjs OBSERVATIONS.json [--expected '{"contents":"read"}'] [--repos a/b,c/d] [--json]
-import { readFileSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { isMain } from '../lib/main.js';
 
 const LEVEL = { none: 0, read: 1, write: 2, admin: 3 };
 const level = (v) => (v in LEVEL ? LEVEL[v] : 0);
@@ -65,8 +65,7 @@ export function renderMarkdown(r) {
   return L.join('\n');
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-if (isMain) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const file = argv[0];

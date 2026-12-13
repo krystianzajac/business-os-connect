@@ -6,10 +6,11 @@
 // Exit 1 when any action-level exception or invalid record is found.
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { OCCURRENCE_FIELDS, namedFields, droppedFields, NOT_ALLOWED } from './named-fields.mjs';
+import { isMain } from '../lib/main.js';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
@@ -262,8 +263,7 @@ export function forwardCalendar(assessment, days, checker) {
   return { from: assessment.now, to: new Date(end).toISOString(), items, exceptions, ready_open: assessment.ready_open, ...(checker ? { checker } : {}) };
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-if (isMain) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const [cmd, rf, of] = argv;
