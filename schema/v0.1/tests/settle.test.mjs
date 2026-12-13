@@ -69,6 +69,35 @@ test('out of scope: no record, two records under one id, a period that is not op
   refuses(files([duty()], [record({ ready_at: 'soon' })]), /ready_at/);
 });
 
+test('the record it closes must be valid first: a closed state never hides a broken one', () => {
+  for (const o of [record({ state: 'running' }), record({ due_at: 'soon' }), record({ owner: 'nobody' }), record({ evidence: ['a plain note'] }), record({ state: 'completed', evidence: [] })]) {
+    refuses(files([duty()], [o]), /the record is invalid/);
+  }
+});
+
+test('a dispatch key shared with another record is refused: it is not clear which run finished', () => {
+  const twin = (o) => record({ occurrence_id: 'RR-OPS-001@2026-03-22', ready_at: '2026-03-22T07:30:00.000Z', due_at: '2026-03-22T09:30:00.000Z', dispatch_key: 'job-42', ...o });
+  const mine = record({ state: 'running', dispatch_key: 'job-42' });
+  for (const other of [twin({ state: 'running' }), twin({ state: 'unknown' }), twin({ state: 'completed', evidence: [{ ref: COMMIT_REF, observed_at: '2026-03-22T09:00:00Z' }] })]) {
+    refuses(files([duty()], [mine, other]), /dispatch_key job-42 is used by 2 records/);
+  }
+  assert.equal(settle(ID, URL_REF, files([duty()], [mine, twin({ dispatch_key: 'job-41', state: 'running' }), null]), NOW).state, 'completed');
+});
+
+test('the README fixes the date when the job starts, and a run past midnight closes the day it started on', () => {
+  const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8'); const block = text.split('### Duties that close themselves')[1].split('```sh\n')[1].split('```')[0];
+  assert.ok(block.indexOf('date +%F') < block.indexOf('./refresh.sh'), 'the id is made before the job runs'); assert.equal(block.split('date +%F').length, 2);
+  const d = tempDir('hook-'); const f = files([duty()], []); const bin = join(d, 'bin'); mkdirSync(bin);
+  // A clock that says 23 March until the job has run, and 24 March after it.
+  writeFileSync(join(bin, 'date'), `#!/bin/sh\n[ -e "${d}/ran" ] && echo 2026-03-24 || echo 2026-03-23\n`, { mode: 0o755 });
+  writeFileSync(join(d, 'refresh.sh'), `#!/bin/sh\ntouch "${d}/ran"\n`, { mode: 0o755 });
+  symlinkSync(new URL('../tools', import.meta.url).pathname, join(d, 'tools'));
+  const script = block.replaceAll('R.json', f.responsibilities).replaceAll('O.json', f.occurrences).replaceAll(/(commit\.mjs \w+)/g, '$1 --now 2026-03-24T00:10:00Z');
+  const r = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8', cwd: d, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(r.status, 0, r.stderr); const state = Object.fromEntries(JSON.parse(read(f)).map((o) => [o.occurrence_id, o.state]));
+  assert.equal(state[ID], 'completed'); assert.notEqual(state['RR-OPS-001@2026-03-24'], 'completed');
+});
+
 test('evidence is an https link or owner/repo@full commit, nothing looser', () => {
   for (const ref of [undefined, '', 'done', 'http://example.invalid/x', 'file:///tmp/log', 'https://', 'https://user:pw@example.invalid/x', 'https://example.invalid/a b', ` ${URL_REF}`, `${URL_REF}\n`, 'a1'.repeat(20), 'example-org/example-repo@abc1234', `https://example.invalid/${'x'.repeat(300)}`]) {
     const f = files(); const before = read(f); assert.throws(() => settle(ID, ref, f, NOW), /evidence/, String(ref)); assert.equal(read(f), before);
@@ -79,7 +108,7 @@ test('a repeated job changes nothing; different evidence for a closed period is 
   const f = files(); const first = settle(ID, URL_REF, f, NOW); const after = read(f);
   assert.deepEqual(settle(ID, URL_REF, f, '2026-03-23T09:05:00Z'), first); assert.equal(read(f), after);
   refuses(f, /already completed/, { ref: COMMIT_REF });
-  refuses(files([duty()], [record({ state: 'completed' })]), /already completed/);
+  refuses(files([duty()], [record({ state: 'completed' })]), /the record is invalid/);
 });
 
 test('every other record is left as it is, readable or not', () => {

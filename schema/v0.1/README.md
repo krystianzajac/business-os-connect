@@ -69,18 +69,20 @@ Four additions close gaps reported by a team running agents on long unattended l
 
 When a job already performs a duty, the job records it as done: `node tools/commit.mjs settle --occurrence ID --evidence REF --responsibilities FILE --occurrences FILE [--now ISO]`. The record becomes `completed`, with that evidence. Use an `https` link, or `owner/repo@` and the full commit.
 
-Put it last on the job's own line, so that it runs only if the job succeeded:
+Make the id when the job starts, and put `settle` last, after `&&`, so that it runs only if the job succeeded:
 
 ```sh
-./refresh.sh && node tools/commit.mjs materialise --responsibilities R.json --occurrences O.json && node tools/commit.mjs settle --occurrence "RR-OPS-001@$(TZ=Europe/London date +%F)" --evidence https://example.com/status --responsibilities R.json --occurrences O.json
+id="RR-OPS-001@$(TZ=Europe/London date +%F)"
+./refresh.sh && node tools/commit.mjs materialise --responsibilities R.json --occurrences O.json && node tools/commit.mjs settle --occurrence "$id" --evidence https://example.com/status --responsibilities R.json --occurrences O.json
 ```
 
-Use the duty's own time zone for the date, and evidence that shows this run, such as its log page or commit.
+A job that runs past midnight then closes the day it started on. **A retry uses the same id:** keep it with the job and pass it on, because making it again could name the next day. If the scheduler can start a job late, take the date from the scheduled time, not from the clock. Use the duty's own time zone, and evidence that shows this run, such as its log page or commit.
 
 It refuses, writes nothing and exits 1 unless all of these are true:
 
 - The responsibility is valid, `AUTOMATED` and not `protected`. Marking a duty `AUTOMATED` is how its owner allows this.
-- There is exactly one record with that id, and its period has opened.
+- There is exactly one record with that id, it is valid, and its period has opened.
+- No other record uses its `dispatch_key`.
 - The record is `scheduled`, `due`, `running` or `missed`. `blocked`, `awaiting_authority` and `unknown` need a person first.
 
 Running it again with the same evidence changes nothing. Two limits: it checks the form of the evidence, not what is behind it, and it cannot tell which job is calling.

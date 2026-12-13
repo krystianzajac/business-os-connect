@@ -109,7 +109,8 @@ const SETTLES = ['scheduled', 'due', 'running', 'missed'];
 
 /**
  * Set one occurrence to completed, with evidence, under the same lock. In scope only: a valid responsibility that is
- * AUTOMATED and not protected, and its one record, in a state in SETTLES, whose period has opened. Anything else throws
+ * AUTOMATED and not protected, and its one record, valid, in a state in SETTLES, whose period has opened and whose
+ * dispatch key no other record uses. Anything else throws
  * and writes nothing. The same evidence again returns the record unchanged, so a job may safely run twice.
  * Declared limits: it checks the form of the evidence, not what is behind it, and it cannot tell which job is calling.
  */
@@ -128,6 +129,9 @@ export function settle(id, ref, files, now = new Date().toISOString()) {
     if (!v.valid) refuse(`responsibility ${r.id} is invalid: ${v.errors.join('; ')}`);
     if (r.automation.status !== 'AUTOMATED') refuse(`${r.id} is ${r.automation.status}: no job performs it, so a person closes it`);
     if (r.protected) refuse(`${r.id} is protected: a person closes it`);
+    const was = validateOccurrence(o); if (!was.valid) refuse(`the record is invalid, so a person corrects it first: ${was.errors.join('; ')}`);
+    const runs = o.dispatch_key ? os.filter((x) => x && x.dispatch_key === o.dispatch_key).length : 1;
+    if (runs > 1) refuse(`dispatch_key ${o.dispatch_key} is used by ${runs} records: a person finds out which run finished`);
     if (o.state === 'completed') {
       if ((Array.isArray(o.evidence) ? o.evidence : []).some((e) => e && e.ref === ref)) return o;
       refuse(`${id} is already completed, without this evidence`);
