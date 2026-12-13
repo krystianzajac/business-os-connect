@@ -345,10 +345,15 @@ CHECK="$(grep -E '^git grep -nE .abos-gh-app' "$HERE/../RECIPE.md")"
 LR="$WORK/lint-repo"; mkdir -p "$LR"; git -C "$LR" init -q
 lint() { printf '%s\n' "$1" > "$LR/job.sh"; git -C "$LR" add job.sh; (cd "$LR" && sh -c "$CHECK"); }
 [ -n "$CHECK" ] && ok "the recipe holds the search" || bad "the recipe holds the search"
-for line in 'T="$(abos-gh-app token --repos a 2>&1)"' 'abos-gh-app token >out.txt' 'abos-gh-app --profile p token 2>err >&2'; do
+for line in 'T="$(abos-gh-app token --repos a 2>&1)"' 'abos-gh-app token >out.txt' 'abos-gh-app --profile p token 2>err >&2' \
+            'abos-gh-app  token  >out.txt' 'abos-gh-app --profile=p token>out.txt' "$(printf 'abos-gh-app\ttoken\t>out')" \
+            'abos-gh-app --profile  p  token &>out' 'echo start >log; abos-gh-app token 2>&1'; do
   [ -n "$(lint "$line")" ] && ok "found: $line" || bad "not found: $line"
 done
-for line in 'T="$(abos-gh-app token --repos a)"' 'abos-gh-app token | tool >log' 'abos-gh-app validate >log'; do
+for line in 'T="$(abos-gh-app token --repos a)"' 'abos-gh-app token | tool >log' 'abos-gh-app validate >log' \
+            'T="$(abos-gh-app token --repos a)"; echo done >log' 'abos-gh-app token --repos a; echo done >log' \
+            'abos-gh-app token --repos a && echo done >log' 'abos-gh-app token --repos a & echo done >log' \
+            'abos-gh-app status; echo token >log'; do
   [ -z "$(lint "$line")" ] && ok "left alone: $line" || bad "wrongly found: $line"
 done
 
