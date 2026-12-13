@@ -120,7 +120,8 @@ test('my own result that cannot be read shows its request was started; nobody el
   const at = (o) => ({ ...rec(result()), ...o }); const now = { principal: ME, directory, now: '2026-01-10T12:00:00Z' };
   const places = (r) => { const i = inbox({ observed_at: '2026-01-10T11:50:00Z', records: [rec(request('review@1')), r] }, now); return [i.items.length, i.in_progress.length]; };
   const body = (f) => { const b = rec(result()).body; const c = f(b); assert.notEqual(c, b); return c; };
-  const broken = { 'JSON that does not parse': body((b) => b.replace('"type": "RESULT",', '"type": "RESULT"')), 'a missing field': body((b) => b.replace(/ *"created_at": "[^"]*",\n/, '')), 'a list that is a word': body((b) => b.replace(/"authority": \{[^}]*\}/, '"authority": "none"')) };
+  assert.deepEqual(places(at({ body: body((b) => b.replace('"type": "RESULT",', '"type": "RESULT"')) })), [1, 0], 'JSON that does not parse claims nothing');
+  const broken = { 'a missing field': body((b) => b.replace(/ *"created_at": "[^"]*",\n/, '')), 'a list that is a word': body((b) => b.replace(/"authority": \{[^}]*\}/, '"authority": "none"')) };
   for (const [why, b] of Object.entries(broken)) {
     assert.deepEqual(places(at({ body: b })), [0, 1], why);
     assert.deepEqual(places(at({ body: b, user: { login: 'example-boss[bot]', id: 22 } })), [1, 0], `${why}, another account`);

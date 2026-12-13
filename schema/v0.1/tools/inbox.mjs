@@ -82,14 +82,13 @@ function unreadableIn(body) {
   return why === null ? [] : marks.map((_, n) => ({ ...claims(n), reason: reasonOf(why) || 'invalid envelope' }));
 }
 
-/** Which requests my own post claims to answer, when it has the shape abos-post writes but its block is not valid. It ends nothing; it only shows that they were started. */
+/**
+ * Which requests my own post claims to answer, when it has the shape abos-post writes but its envelope is not valid. It ends
+ * nothing; it only shows that they were started. JSON that does not parse claims nothing: no field is guessed from it.
+ */
 function claimed(body, principal) {
   const strings = (x) => [x].flat().filter((s) => typeof s === 'string'); const { envelope: e } = extract(lines(body));
-  // JSON that does not parse is read field by field: only the block's own top level, as abos-post indents it, never the words around it or its data.
-  const t = lines(body); const block = t.slice(t.lastIndexOf('```json\n'));
-  const field = (k) => [...(new RegExp(`^ {2}"${k}": (\\[[^\\]]*\\]|"[^"]*")`, 'm').exec(block)?.[1] ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1]);
-  const env = e === undefined ? { from: field('from')[0], to: field('to'), in_reply_to: field('in_reply_to') } : { from: e?.from, to: strings(e?.to), in_reply_to: strings(e?.in_reply_to) };
-  return env.from === principal ? [env] : [];
+  return e?.from === principal ? [{ from: e.from, to: strings(e.to), in_reply_to: strings(e.in_reply_to) }] : [];
 }
 
 const authorOf = (rec) => plain(rec.user.login, /[^\w.[\]-]/g, 60) || 'unknown';
