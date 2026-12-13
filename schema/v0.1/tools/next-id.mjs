@@ -4,10 +4,10 @@
 //   reserved. reserve also creates STATE/outbox.pending/PREFIX-N, under one lock, so callers at the same time get different ids.
 //   Both refuse a message whose fingerprint an existing reservation holds: a retry must not post it again under a new number.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { withLock } from '../lib/lock.js';
+import { isMain } from '../lib/main.js';
 
 // The last part of an id holds at most 24 characters (schemas/vocabulary.schema.json, messageId).
 const LAST_PART = 24;
@@ -64,7 +64,7 @@ export async function reserve(state, prefix, mark, waitMs = 15000) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [verb, repo, number, envelope, text] = process.argv.slice(2); const { STATE, PREFIX = '', ABOS_ID_WAIT_MS } = process.env;
   try {
     if (!['fingerprint', 'peek', 'reserve'].includes(verb) || !text) throw new Error('usage: node next-id.mjs fingerprint|peek|reserve REPO NUMBER ENVELOPE.json TEXT_FILE');

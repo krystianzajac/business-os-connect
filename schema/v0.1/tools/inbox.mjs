@@ -4,9 +4,9 @@
 //   node tools/inbox.mjs SNAPSHOT.json --principal agent:x --directory DIR.json [--lead agent:y] [--json [--untrusted]]
 // DIR.json is what `directory.mjs alpha` prints: { principals: { id: [ { login, user_id, verified_at } ] }, holders: [...] }.
 // Exit 3 if the source is stale.
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { blocksIn, extract, validate, soleFinal } from './envelope.mjs';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/main.js';
 
 const MAX_SOURCE_AGE_MINUTES = 30;
 
@@ -190,8 +190,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   return { fresh_source, items, no_wake, in_progress, expired, unread, unverified, unreadable, reused };
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-if (isMain) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const principal = opt('principal'); const file = argv[0];
