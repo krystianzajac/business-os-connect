@@ -33,3 +33,24 @@ jobs:
       - name: GitHub App auth recipe (offline, against a mock API; the file backend, not the macOS keychain)
         working-directory: recipes/agent-github-app-auth
         run: bash tests/run_tests.sh
+  # Secret scan: every commit on the branch and on main, and the checked-out files. Exceptions: .gitleaks.toml.
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out, full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install gitleaks 8.30.1 (pinned by SHA-256)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+
+      - name: Scan commits and files
+        run: .github/secret-scan.sh "$RUNNER_TEMP/gitleaks"
