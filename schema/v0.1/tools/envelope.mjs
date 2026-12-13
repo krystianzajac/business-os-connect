@@ -9,10 +9,11 @@
 //   node tools/envelope.mjs extract <comment.md>       (structured block -> JSON)
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isInstant } from '../lib/instant.js';
+import { isMain } from '../lib/main.js';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
@@ -108,8 +109,7 @@ export function blocksIn(body) {
   return m.flatMap((x) => { const part = t.slice(x.index).replace(/^[ \t>|-]+/gm, ''); try { return [JSON.parse((/```json\s*\n([\s\S]*?)\n```/.exec(part) || [])[1])]; } catch { return []; } });
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-const [cmd, ...args] = isMain ? process.argv.slice(2) : [];
+const [cmd, ...args] = isMain(import.meta.url) ? process.argv.slice(2) : [];
 if (cmd === 'validate') {
   const env = JSON.parse(readFileSync(args[0], 'utf8'));
   const ri = args.indexOf('--received');
