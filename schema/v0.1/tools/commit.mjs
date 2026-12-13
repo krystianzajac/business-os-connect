@@ -12,10 +12,10 @@
 // A duty that a job already performs closes itself: the job settles its own period, with evidence, as its last step.
 //   node tools/commit.mjs settle --occurrence ID --evidence URL|OWNER/REPO@COMMIT --responsibilities FILE --occurrences FILE [--now ISO]
 // Prints the settled record. Exit 1 and write nothing when it is not in scope (see settle below).
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isInstant } from '../lib/instant.js';
 import { withLock } from '../lib/lock.js';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/main.js';
 import { validateResponsibility, validateOccurrence, occurrenceId, isOpen, expectedDues, addDuration, pastDue } from './schedule.mjs';
 
 const EVIDENCE = {
@@ -160,9 +160,7 @@ export function unregisteredWork(liveWorkers, responsibilities, occurrences) {
   }));
 }
 
-// The real path: node resolves a symbolic link for import.meta.url but not for argv[1].
-const isMain = process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
-if (isMain) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
   const files = { responsibilities: opt('responsibilities'), occurrences: opt('occurrences') };
