@@ -95,6 +95,7 @@ test('when the next number would make the id too long, nothing is reserved or po
 });
 test('an earlier explicit id that ends in 0 does not stop the next one', () => {
   const h = home(); assert.equal(post(h, { id: 'EX-NEXT-0' }).status, 0); const r = post(h); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^EX-NEXT-1 /);
+  const reply = post(h, { args: ['--in-reply-to', 'EX-NEXT-0,EX-NEXT-00'] }); assert.equal(reply.status, 0, reply.stderr); assert.match(reply.stdout, /^EX-NEXT-2 /);
   const again = post(h, { id: 'EX-NEXT-0' }); assert.equal(again.status, 2); assert.match(again.stderr, /already sent/);
 });
 test('the same message is the same however its issue number, repository or list of people is written', () => {
@@ -113,7 +114,9 @@ test('the comment read back must be the whole message, not a part of it that nam
     const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace(whole, cmd)); const r = post(h, { text: 'Please read.\n' });
     assert.equal(r.status, 1, what); assert.match(r.stderr, /could not be read back/); assert.deepEqual(ledger(h), ['EX-NEXT-1']);
   }
-  const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace(whole, `${whole} | sed 's/$/\r/'`)); const r = post(h); assert.equal(r.status, 0, r.stderr);
+  const through = (cmd, o) => { const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace(whole, cmd)); return post(h, o); };
+  for (const cmd of [`${whole} | awk '{ printf "%s\\r\\n", $0 }'`, `${whole}; echo; echo`]) { const r = through(cmd); assert.equal(r.status, 0, `${cmd}: ${r.stderr}`); }
+  const joined = through(`${whole} | tr -d '\\r'`, { text: 'Two\rlines.\n' }); assert.equal(joined.status, 1, 'two lines are not one'); assert.match(joined.stderr, /could not be read back/);
 });
 test('no prefix, or one that is not plain letters, digits and hyphens, is refused', () => {
   const none = post(home({ prefix: '' })); assert.equal(none.status, 2); assert.match(none.stderr, /id-prefix/);

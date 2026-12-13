@@ -49,6 +49,7 @@ next=0; if [ "$id" = next ]; then
   [ -n "$prefix" ] || die "--id next needs a prefix: set ABOS_ID_PREFIX or $HOME_DIR/config/id-prefix"
   [[ "$prefix" =~ ^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$ ]] || die "the id prefix must be letters, digits and single hyphens"
   id="$prefix-0" # stands in while the message is checked, so a refused message uses no number
+  while [[ ",$irt," == *",$id,"* ]]; do id="${id}0"; done # never an id this message answers
 fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/abos-post.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d); trap 'rm -rf "$W"' EXIT
 # The text is read once: the copy is what is checked and what is posted.
@@ -86,7 +87,8 @@ node "$ENVTOOL" render "$W/env.json" > "$W/block.md" || die "envelope invalid; n
 [ "$(grep -c '^<!-- connect-envelope v0\.1 -->$' "$W/block.md")" = 1 ] && grep -qF "\"message_id\": \"$id\"" "$W/block.md" || die "envelope not rendered; not posted"
 { cat "$W/text"; printf '\n\n'; cat "$W/block.md"; } > "$W/body.md" || die "message not built; not posted"
 }
-same() { [ "$(tr -d '\r' < "$1")" = "$(tr -d '\r' < "$2")" ]; } # line endings and blank lines at the end may change on the way
+# Line endings and blank lines at the end may change on the way; a line that ends must still end.
+same() { node -e 'const [a, b] = process.argv.slice(1).map((f) => require("node:fs").readFileSync(f, "utf8").replace(/\r\n?/g, "\n").replace(/\n+$/, "")); process.exit(a === b ? 0 : 1)' "$1" "$2"; }
 nextid() { STATE="$HOME_DIR/state" PREFIX="${prefix:-}" node "$NEXTTOOL" "$1" "$repo" "$num" "$W/env.json" "$W/text"; }
 render
 if [ "$next" -eq 1 ]; then
