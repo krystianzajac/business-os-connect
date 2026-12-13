@@ -9,7 +9,7 @@ import { tempDir } from './tmp.mjs';
 const tool = new URL('../tools/abos-post', import.meta.url).pathname;
 // A stand-in broker: a comment is stored under its own number, and a read gives back what was stored.
 const BROKER = `#!/bin/bash
-D="$(dirname "$0")"; echo "$1 $2 $3" >> "$D/calls"
+D="$(dirname "$0")"; echo "$1 $2 $3 $4" >> "$D/calls"
 if [ "$2" = issue ]; then
   [ ! -e "$D/fail" ] || exit 1
   n=$$; cp "\${@: -1}" "$D/comment-$n"; echo "https://example.invalid/c/3#issuecomment-$n"
@@ -23,9 +23,9 @@ function home({ prefix = 'EX-NEXT', sent = [] } = {}) {
   return h;
 }
 let n = 0;
-function call(h, { id = 'next', text = `A plain line, number ${++n}.\n`, args = [], env = {} } = {}) {
+function call(h, { id = 'next', number = '3', repo = 'example-repo', text = `A plain line, number ${++n}.\n`, args = [], env = {} } = {}) {
   const file = join(h, `t${++n}.md`); writeFileSync(file, text);
-  return [[tool, 'example-repo', '3', '--from', 'agent:example-lead', '--id', id, '--to', 'agent:example-architect', '--type', 'STATUS', '--text', file, ...args],
+  return [[tool, repo, number, '--from', 'agent:example-lead', '--id', id, '--to', 'agent:example-architect', '--type', 'STATUS', '--text', file, ...args],
     { encoding: 'utf8', env: { ...process.env, ABOS_HOME: h, ABOS_POST_OWNER: 'example-owner', ABOS_GH_BROKER: join(h, 'broker'), ABOS_ID_PREFIX: '', ...env } }];
 }
 const post = (h, o) => spawnSync('bash', ...call(h, o));
@@ -82,6 +82,38 @@ test('a message that is refused uses no number, and neither does a dry run', () 
   const h = home(); const bad = post(h, { args: ['--expect', 'answer'] }); assert.equal(bad.status, 2); assert.match(bad.stderr, /refusing/); assert.deepEqual(pending(h), []);
   const dry = post(h, { args: ['--dry-run'] }); assert.equal(dry.status, 0, dry.stderr); assert.match(dry.stdout, /"message_id": "EX-NEXT-1"/); assert.match(dry.stderr, /not reserved/); assert.deepEqual(pending(h), []);
   assert.match(post(h).stdout, /^EX-NEXT-1 /);
+});
+test('a number of any length that was sent or reserved counts, exactly', () => {
+  for (const [last, then] of [['1234567890', '1234567891'], ['9007199254740993', '9007199254740994'], ['0041', '42']]) {
+    assert.match(post(home({ sent: [`EX-NEXT-${last}`] })).stdout, new RegExp(`^EX-NEXT-${then} `), last);
+    const h = home(); writeFileSync(join(h, 'state', 'outbox.pending', `EX-NEXT-${last}`), 'x\n'); assert.match(post(h).stdout, new RegExp(`^EX-NEXT-${then} `), last);
+  }
+});
+test('when the next number would make the id too long, nothing is reserved or posted, and it says so', () => {
+  const h = home({ sent: [`EX-NEXT-${'9'.repeat(24)}`] }); const r = post(h);
+  assert.equal(r.status, 2); assert.match(r.stderr, /no free number left/); assert.equal(posts(h), 0); assert.deepEqual(pending(h), []);
+});
+test('an earlier explicit id that ends in 0 does not stop the next one', () => {
+  const h = home(); assert.equal(post(h, { id: 'EX-NEXT-0' }).status, 0); const r = post(h); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^EX-NEXT-1 /);
+  const again = post(h, { id: 'EX-NEXT-0' }); assert.equal(again.status, 2); assert.match(again.stderr, /already sent/);
+});
+test('the same message is the same however its issue number, repository or list of people is written', () => {
+  const h = home(); const text = 'One thread.\n'; const cc = (v) => ['--cc', v]; assert.equal(post(h, { text, args: cc('agent:example-a,agent:example-b') }).status, 0);
+  for (const o of [{ number: '03' }, { number: '0003' }, { repo: 'Example-Repo' }, { args: cc('agent:example-b,agent:example-a') }]) {
+    const r = post(h, { text, args: cc('agent:example-a,agent:example-b'), ...o }); assert.equal(r.status, 2, JSON.stringify(o)); assert.match(r.stderr, /same message/);
+  }
+  assert.equal(posts(h), 1); assert.equal(post(h, { text, args: cc('agent:example-a,agent:example-b'), number: '30' }).status, 0);
+  assert.equal(post(h, { number: '0' }).status, 2);
+  const z = home(); assert.equal(post(z, { number: '03' }).status, 0); assert.match(readFileSync(join(z, 'calls'), 'utf8'), /^gh issue comment 3$/m);
+});
+test('the comment read back must be the whole message, not a part of it that names the id', () => {
+  const whole = 'cat "$D/comment-${3##*/}"';
+  const bad = { 'the id alone': `echo '"message_id": "EX-NEXT-1"'`, 'no envelope': `${whole} | grep -v connect-envelope`, 'another sender': `${whole} | sed s/agent:example-lead/agent:example-other/`, 'other text': `${whole} | sed s/Please/Do/` };
+  for (const [what, cmd] of Object.entries(bad)) {
+    const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace(whole, cmd)); const r = post(h, { text: 'Please read.\n' });
+    assert.equal(r.status, 1, what); assert.match(r.stderr, /could not be read back/); assert.deepEqual(ledger(h), ['EX-NEXT-1']);
+  }
+  const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace(whole, `${whole} | sed 's/$/\r/'`)); const r = post(h); assert.equal(r.status, 0, r.stderr);
 });
 test('no prefix, or one that is not plain letters, digits and hyphens, is refused', () => {
   const none = post(home({ prefix: '' })); assert.equal(none.status, 2); assert.match(none.stderr, /id-prefix/);
