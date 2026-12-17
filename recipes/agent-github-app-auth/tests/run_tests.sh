@@ -308,6 +308,19 @@ if [ -n "$sf" ]; then
 else bad "no superseded entry to test"; fi
 "$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
   && ok "every token from the unreadable-store cases is accounted for and revoked" || bad "unreadable accounting" "live=$(live) l0=$l0"
+# a secrets folder that cannot be searched says nothing about its entries: the record stays until it can
+"$TOOL" --profile t-watch token >/dev/null; kd="$(grep -v '^token-s-' "$IDX" | head -1)"
+chmod 000 "$SD"
+if ls "$SD" >/dev/null 2>&1; then
+  chmod 700 "$SD"; echo "  skip unsearchable-folder check: file permissions do not stop this user (running as root)"
+else
+  "$TOOL" --profile t-watch revoke 2>"$WORK/rv.err"; rc=$?
+  chmod 700 "$SD"
+  [ $rc -ne 0 ] && grep -qx "$kd" "$IDX" && [ "$(live)" = $((l0 + 1)) ] \
+    && ok "revoke with an unsearchable secrets folder keeps the record and reports incomplete" || bad "unsearchable folder" "rc=$rc $(cat "$WORK/rv.err") index=$(cat "$IDX")"
+  "$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+    && ok "after the folder is searchable again, revoke accounts for the kept token" || bad "recovery after unsearchable" "live=$(live) l0=$l0"
+fi
 # an unreadable or missing expiry is not proof of expiry
 breakexp() { local f="$SD/$1"; base64 --decode < "$f" | jq -c "$2" | base64 | tr -d '\n' > "$f.new"; mv "$f.new" "$f"; }
 "$TOOL" --profile t-watch token >/dev/null; kf="$(grep -v '^token-s-' "$IDX" | head -1)"

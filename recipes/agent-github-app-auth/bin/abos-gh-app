@@ -132,7 +132,11 @@ secret_get() {
       if v="$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)"; then rc=0; else rc=$?; fi
       if [ "$rc" -ne 0 ]; then [ "$rc" -eq 44 ] && return 1; return 2; fi ;;
     file)
-      [ -e "$PDIR/secrets/$name" ] || return 1
+      if [ ! -e "$PDIR/secrets/$name" ]; then
+        # "Absent" only when the folder itself can be read and searched; otherwise the state is unknown.
+        if [ -d "$PDIR/secrets" ] && [ -r "$PDIR/secrets" ] && [ -x "$PDIR/secrets" ]; then return 1; fi
+        return 2
+      fi
       v="$(cat "$PDIR/secrets/$name" 2>/dev/null)" || return 2 ;;
     *) die "unknown SECRET_BACKEND '$SECRET_BACKEND'" ;;
   esac
