@@ -23,11 +23,11 @@ const ordered = (x) => (Array.isArray(x) ? x.map(ordered) : x && typeof x === 'o
 const sorted = (list) => [...(list ?? [])].sort();
 
 /** One above the highest number sent or reserved under this prefix. Numbers are exact at any length. */
-function scan(state, prefix, mark) {
+function scan(state, prefix, mark, legacy) {
   const outbox = join(state, 'outbox.jsonl'); const pending = join(state, 'outbox.pending');
   const sent = existsSync(outbox) ? readFileSync(outbox, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l).message_id) : [];
   const held = existsSync(pending) ? readdirSync(pending) : [];
-  for (const id of held) if (readFileSync(join(pending, id), 'utf8').split('\n')[1] === mark) throw new Error(`the same message was already sent or attempted as ${id} (pending file ${join(pending, id)}); check the thread for message_id ${id}. To send it again on purpose, give a new explicit --id`);
+  for (const id of held) if (((m) => m === mark || (legacy !== undefined && m === legacy))(readFileSync(join(pending, id), 'utf8').split('\n')[1])) throw new Error(`the same message was already sent or attempted as ${id} (pending file ${join(pending, id)}); check the thread for message_id ${id}. To send it again on purpose, give a new explicit --id`);
   const numbers = [...sent, ...held].filter((id) => typeof id === 'string' && id.startsWith(`${prefix}-`)).map((id) => id.slice(prefix.length + 1)).filter((s) => /^[0-9]+$/.test(s)).map(BigInt);
   return numbers.reduce((a, b) => (a > b ? a : b), 0n) + 1n;
 }
@@ -37,12 +37,12 @@ const idOf = (prefix, n) => {
   if (id.split('-').slice(2).join('-').length > LAST_PART) throw new Error(`no free number left under the prefix ${prefix}: ${n} would make the id too long. Use another prefix`);
   return id;
 };
-export const peek = (state, prefix, mark) => idOf(prefix, scan(state, prefix, mark));
+export const peek = (state, prefix, mark, legacy) => idOf(prefix, scan(state, prefix, mark, legacy));
 
-function reserveOnce(state, prefix, mark) {
+function reserveOnce(state, prefix, mark, legacy) {
   const pending = join(state, 'outbox.pending'); mkdirSync(pending, { recursive: true, mode: 0o700 });
   return withLock(pending, () => {
-    for (let n = scan(state, prefix, mark); ; n += 1n) {
+    for (let n = scan(state, prefix, mark, legacy); ; n += 1n) {
       const id = idOf(prefix, n);
       // An explicit --id takes no lock, so it can take this number meanwhile: wx creates the file only if it is not there.
       try { writeFileSync(join(pending, id), `${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}\n${mark}\n`, { flag: 'wx', mode: 0o600 }); return id; } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -51,10 +51,10 @@ function reserveOnce(state, prefix, mark) {
 }
 
 /** Waits for a busy lock up to waitMs. A stale one is refused once seen twice: an owner that finishes between our two looks is not stale. */
-export async function reserve(state, prefix, mark, waitMs = 15000) {
+export async function reserve(state, prefix, mark, waitMs = 15000, legacy) {
   const lock = join(state, 'outbox.pending.lock'); const end = Date.now() + waitMs; let stale = false;
   for (;;) {
-    try { return reserveOnce(state, prefix, mark); } catch (e) {
+    try { return reserveOnce(state, prefix, mark, legacy); } catch (e) {
       if (e.code === 'ESTALELOCK') { if (stale) throw e; stale = true; } else {
         if (e.message !== 'BUSY') throw e; stale = false;
         if (Date.now() >= end) { let pid = 'not recorded'; try { pid = readFileSync(join(lock, 'pid'), 'utf8'); } catch { /* none yet */ } throw new Error(`lock ${lock} (pid ${pid}) is still held after ${Math.round(waitMs / 1000)}s; retry, or remove it only if that pid is not running`); }
@@ -68,8 +68,11 @@ if (isMain(import.meta.url)) {
   const [verb, repo, number, envelope, text] = process.argv.slice(2); const { STATE, PREFIX = '', ABOS_ID_WAIT_MS } = process.env;
   try {
     if (!['fingerprint', 'peek', 'reserve'].includes(verb) || !text) throw new Error('usage: node next-id.mjs fingerprint|peek|reserve REPO NUMBER ENVELOPE.json TEXT_FILE');
-    const mark = fingerprint(repo, number, JSON.parse(readFileSync(envelope, 'utf8')), readFileSync(text, 'utf8'));
+    // REPO may be OWNER/REPO: the destination owner is part of what makes two messages the same. A reservation made before that
+    // (its mark has the repository alone) still holds the message back, whichever owner it was for: a retry must not post twice.
+    const e = JSON.parse(readFileSync(envelope, 'utf8')); const body = readFileSync(text, 'utf8');
+    const mark = fingerprint(repo, number, e, body); const legacy = repo.includes('/') ? fingerprint(repo.slice(repo.indexOf('/') + 1), number, e, body) : undefined;
     if (verb !== 'fingerprint' && (!STATE || !/^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(PREFIX))) throw new Error('STATE and a PREFIX of letters, digits and single hyphens are required');
-    console.log(verb === 'fingerprint' ? mark : verb === 'peek' ? peek(STATE, PREFIX, mark) : await reserve(STATE, PREFIX, mark, /^[0-9]+$/.test(ABOS_ID_WAIT_MS || '') ? Number(ABOS_ID_WAIT_MS) : undefined));
+    console.log(verb === 'fingerprint' ? mark : verb === 'peek' ? peek(STATE, PREFIX, mark, legacy) : await reserve(STATE, PREFIX, mark, /^[0-9]+$/.test(ABOS_ID_WAIT_MS || '') ? Number(ABOS_ID_WAIT_MS) : undefined, legacy));
   } catch (e) { console.error(`next-id: ${e.message}`); process.exitCode = 2; }
 }

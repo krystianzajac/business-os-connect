@@ -258,16 +258,18 @@ cached_token() { # key min_ttl -> token on stdout if fresh enough
 
 resolve_installation() { # the installation of OWNER, from the App's own list; sets INSTALLATION_ID
   api GET "/app/installations?per_page=100" "$(make_jwt)"
-  [ "$API_STATUS" = "200" ] || { lock_release; die "GET /app/installations failed: HTTP $API_STATUS $(api_msg)"; }
+  [ "$API_STATUS" = "200" ] || die "GET /app/installations failed: HTTP $API_STATUS $(api_msg)"
   INSTALLATION_ID="$(printf '%s' "$API_BODY" | jq -r --arg o "$OWNER" '[.[] | select((.account.login | ascii_downcase) == ($o | ascii_downcase) and .suspended_at == null)] | first | .id // empty')"
-  [[ "$INSTALLATION_ID" =~ ^[0-9]+$ ]] || { lock_release; die "App is not installed (or is suspended) on '$OWNER'"; }
+  [[ "$INSTALLATION_ID" =~ ^[0-9]+$ ]] || die "App is not installed (or is suspended) on '$OWNER'"
 }
 
 # get_token repos perms min_ttl [fresh] -> prints token; with fresh=1 the cache is
 # never read (a new token is always minted, then cached)
 get_token() {
   local repos="$1" perms="$2" min_ttl="$3" fresh="${4:-0}" key body tok exp
-  if [ -n "$OWNER_OVERRIDE" ]; then conf_require APP_ID; else conf_require APP_ID INSTALLATION_ID; fi
+  # For another owner the installation is looked up first, so the cache key (which holds it) is per installation:
+  # an owner that moves to a new installation never gets a token minted for the old one.
+  if [ -n "$OWNER_OVERRIDE" ]; then conf_require APP_ID; resolve_installation; else conf_require APP_ID INSTALLATION_ID; fi
   key="$(token_cache_key "$repos" "$perms")"
   if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
   lock_acquire
@@ -276,7 +278,6 @@ get_token() {
   if secret_get "$key" >/dev/null 2>&1; then :; else
     [ "$?" -ne 2 ] || { lock_release; die "token store unreadable for $key; not minting a replacement (a token may still be live there). Retry when the secret store is available"; }
   fi
-  if [ -n "$OWNER_OVERRIDE" ]; then resolve_installation; fi
   body="$(jq -nc --arg r "$repos" --argjson p "${perms:-null}" '
       (if $r == "" then {} else {repositories: ($r | split(","))} end)
     + (if $p == null then {} else {permissions: $p} end)')" || die "invalid --perms JSON"
@@ -699,6 +700,10 @@ EOF
 }
 
 cmd="${1:-help}"; [ $# -gt 0 ] && shift
+# Acting for another owner never maintains the profile: refused before any command can write (key, config, tokens).
+if [ -n "${ABOS_GH_OWNER:-}" ]; then
+  case "$cmd" in import-key|discover|set|validate|revoke|forget) die "'$cmd' maintains the profile and is refused while ABOS_GH_OWNER is set" ;; esac
+fi
 case "$cmd" in
   import-key) cmd_import_key "$@" ;;
   discover) cmd_discover ;;

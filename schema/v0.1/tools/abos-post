@@ -101,7 +101,7 @@ node "$ENVTOOL" render "$W/env.json" > "$W/block.md" || die "envelope invalid; n
 }
 # Line endings and blank lines at the end may change on the way; a line that ends must still end.
 same() { node -e 'const [a, b] = process.argv.slice(1).map((f) => require("node:fs").readFileSync(f, "utf8").replace(/\r\n?/g, "\n").replace(/\n+$/, "")); process.exit(a === b ? 0 : 1)' "$1" "$2"; }
-nextid() { STATE="$HOME_DIR/state" PREFIX="${prefix:-}" node "$NEXTTOOL" "$1" "$repo" "$num" "$W/env.json" "$W/text"; }
+nextid() { STATE="$HOME_DIR/state" PREFIX="${prefix:-}" node "$NEXTTOOL" "$1" "$OWNER/$repo" "$num" "$W/env.json" "$W/text"; }
 render
 if [ "$next" -eq 1 ]; then
   if [ "$dry" -eq 1 ]; then verb=peek; else verb=reserve; fi
@@ -124,8 +124,8 @@ fi
 url=$("$BROKER" gh issue comment "$num" --repo "$OWNER/$repo" --body-file "$W/body.md") || {
   echo "abos-post: posting $id failed or its result is unknown. The id stays reserved (pending file $reserved), so a retry cannot post twice: $recover" >&2; exit 1; }
 mkdir -p "$(dirname "$OUTBOX")"
-jq -c -n --arg id "$id" --arg url "$url" --arg repo "$repo" --arg num "$num" --slurpfile e "$W/env.json" \
-  '{message_id: $id, url: $url, repo: $repo, number: ($num|tonumber), sent_at: $e[0].created_at, expected: $e[0].expected_response.kind, due: ($e[0].due // null), to: $e[0].to}' >> "$OUTBOX"
+jq -c -n --arg id "$id" --arg url "$url" --arg owner "$OWNER" --arg repo "$repo" --arg num "$num" --slurpfile e "$W/env.json" \
+  '{message_id: $id, url: $url, owner: $owner, repo: $repo, number: ($num|tonumber), sent_at: $e[0].created_at, expected: $e[0].expected_response.kind, due: ($e[0].due // null), to: $e[0].to}' >> "$OUTBOX"
 [ "$next" -eq 1 ] || { echo "$url"; exit 0; }
 echo "$id $url"
 comment="${url##*#issuecomment-}"

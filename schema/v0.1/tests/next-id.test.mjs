@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './tmp.mjs';
 
@@ -131,4 +131,25 @@ test('a comment that cannot be read back with its id is reported, recorded and n
   const h = home(); writeFileSync(join(h, 'broker'), BROKER.replace('else cat', 'else true')); const text = 'Read me back.\n';
   const r = post(h, { text }); assert.equal(r.status, 1); assert.match(r.stderr, /posted as EX-NEXT-1 .*could not be read back/); assert.deepEqual(ledger(h), ['EX-NEXT-1']);
   assert.equal(post(h, { text }).status, 2); assert.equal(posts(h), 1);
+});
+
+// The destination owner is part of what makes two messages the same.
+test('the same message to same-named repositories of two owners is two messages; to one owner, still one', () => {
+  const h = home(); const text = 'One plain line, the same for both.\n';
+  const a = post(h, { text, env: { ABOS_POST_OWNER: 'first-owner' } }); const b = post(h, { text, env: { ABOS_POST_OWNER: 'second-owner' } });
+  assert.equal(a.status, 0, a.stderr); assert.equal(b.status, 0, b.stderr); assert.equal(posts(h), 2); assert.notEqual(a.stdout.split(' ')[0], b.stdout.split(' ')[0]);
+  const again = post(h, { text, env: { ABOS_POST_OWNER: 'second-owner' } }); assert.notEqual(again.status, 0); assert.match(again.stderr, /already sent or attempted/); assert.equal(posts(h), 2);
+  assert.deepEqual(readFileSync(join(h, 'state', 'outbox.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).owner).sort(), ['first-owner', 'second-owner']);
+});
+test('a reservation made before owners were part of the fingerprint still stops a retry, for any owner; new ones do not cross owners', () => {
+  const h = tempDir('legacy-'); const state = join(h, 'state'); mkdirSync(join(state, 'outbox.pending'), { recursive: true });
+  const env = join(h, 'e.json'); const text = join(h, 't.md'); writeFileSync(env, JSON.stringify({ from: 'agent:example-lead', to: ['agent:example-architect'], type: 'STATUS' })); writeFileSync(text, 'A line.\n');
+  const run = (verb, repo, extra = {}) => spawnSync(process.execPath, [new URL('../tools/next-id.mjs', import.meta.url).pathname, verb, repo, '3', env, text], { encoding: 'utf8', env: { ...process.env, STATE: state, PREFIX: 'EX-LEG', ...extra } });
+  const legacyMark = run('fingerprint', 'example-repo').stdout.trim(); const ownerMark = run('fingerprint', 'first-owner/example-repo').stdout.trim();
+  assert.notEqual(legacyMark, ownerMark); assert.notEqual(ownerMark, run('fingerprint', 'second-owner/example-repo').stdout.trim());
+  writeFileSync(join(state, 'outbox.pending', 'EX-LEG-1'), `2026-01-01T00:00:00Z\n${legacyMark}\n`);
+  for (const verb of ['peek', 'reserve']) for (const repo of ['first-owner/example-repo', 'second-owner/example-repo']) { const r = run(verb, repo); assert.equal(r.status, 2, `${verb} ${repo}`); assert.match(r.stderr, /already sent or attempted as EX-LEG-1/); }
+  assert.equal(run('reserve', 'example-repo').status, 2);   // the old call form is still exact
+  rmSync(join(state, 'outbox.pending', 'EX-LEG-1')); writeFileSync(join(state, 'outbox.pending', 'EX-LEG-2'), `2026-01-01T00:00:00Z\n${ownerMark}\n`);
+  assert.equal(run('reserve', 'first-owner/example-repo').status, 2); const other = run('reserve', 'second-owner/example-repo'); assert.equal(other.status, 0, other.stderr); assert.equal(other.stdout.trim(), 'EX-LEG-3');
 });

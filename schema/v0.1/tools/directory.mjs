@@ -29,6 +29,17 @@ export function check(dir) {
       if (!byTransport.has(k)) byTransport.set(k, { login: t.login, principals: [] });
       byTransport.get(k).principals.push(p.id);
     }
+    // wake.threads: each sender must be one that may wake this principal, and a thread belongs to one sender (names compared without case).
+    if (p.wake && p.wake.threads && typeof p.wake.threads === 'object' && !Array.isArray(p.wake.threads)) {
+      const owner = new Map();
+      for (const [sender, list] of Object.entries(p.wake.threads)) {
+        if (!Array.isArray(p.wake.from) || !p.wake.from.includes(sender)) errors.push(`${p.id} wake.threads names ${sender}, which is not in its wake.from`);
+        for (const th of Array.isArray(list) ? list : []) {
+          const k = String(th).toLowerCase();
+          if (owner.has(k) && owner.get(k) !== sender) errors.push(`${p.id} wake.threads gives ${th} to both ${owner.get(k)} and ${sender}`); else owner.set(k, sender);
+        }
+      }
+    }
     if (p.status === 'ACTIVE' && !(p.transports || []).length && p.vendor !== 'human') warnings.push(`${p.id} is ACTIVE with no verified transport`);
   }
   const shared = [...byTransport.values()].filter((v) => v.principals.length > 1);

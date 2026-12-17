@@ -100,8 +100,10 @@ const mayWake = (directory, principal) => {
   // else may start it from those threads. A sender with no entry, on a thread nobody holds, is unrestricted.
   const bound = directory && directory.wake_threads && Object.hasOwn(directory.wake_threads, principal) ? directory.wake_threads[principal] : {};
   if (!bound || typeof bound !== 'object' || Array.isArray(bound)) return () => false; // a binding that is not a map starts nobody
-  const held = new Set(Object.values(bound).flatMap((l) => (Array.isArray(l) ? l : [])));
-  const where = (i) => (Object.hasOwn(bound, i.from) ? Array.isArray(bound[i.from]) && typeof i.thread === 'string' && bound[i.from].includes(i.thread) : !held.has(i.thread));
+  // GitHub names are not case sensitive: a thread is one thread whatever the case of its owner and repository.
+  const canon = (s) => (typeof s === 'string' ? s.toLowerCase() : s); const listed = (l) => (Array.isArray(l) ? l.map(canon) : []);
+  const held = new Set(Object.values(bound).flatMap(listed));
+  const where = (i) => (Object.hasOwn(bound, i.from) ? Array.isArray(bound[i.from]) && typeof i.thread === 'string' && listed(bound[i.from]).includes(canon(i.thread)) : !held.has(canon(i.thread)));
   return (i) => Array.isArray(allowed) && allowed.includes(i.from) && where(i);
 };
 
