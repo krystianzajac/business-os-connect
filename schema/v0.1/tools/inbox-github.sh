@@ -16,6 +16,8 @@ OWNER="${ABOS_OWNER:-$(cat "$HOME_DIR/config/owner" 2>/dev/null || true)}"
 [ -n "$OWNER" ] || { echo "inbox-github: set ABOS_OWNER or $HOME_DIR/config/owner" >&2; exit 2; }
 [[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "inbox-github: bad owner" >&2; exit 2; }
 observed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# A scope mismatch is its own exit (4), so a caller can skip this one owner and go on: it is not an unreadable source.
+scope_fail() { jq -n --arg o "$observed" --arg e "$1" '{mode: "live", observed_at: $o, records: [], read_error: $e}'; exit 4; }
 fail() { jq -n --arg o "$observed" --arg e "$1" '{mode: "live", observed_at: $o, records: [], read_error: $e}'; exit 3; }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/inbox.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d)" || exit 3; trap 'rm -rf "$tmp"' EXIT
@@ -47,13 +49,24 @@ pages() {
     last=$count; n=$((n + 1)); [ "$n" -le 1000 ] || return 1
   done
 }
-pages "/installation/repositories?per_page=100" '.total_count as $t | .repositories[] | [$t, .full_name]' "$tmp/repos" || fail "repository list unreadable"
-jq -es 'length > 0 and length == .[0][0] and (map(.[1]) | unique | length) == length' "$tmp/repos" >/dev/null 2>&1 || fail "repository list incomplete"
-jq -r '.[1]' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
+# An empty page still gives its total, as a row with no name, so a list with no rows and a total above 0 is seen as incomplete.
+pages "/installation/repositories?per_page=100" '.total_count as $t | if (.repositories | length) == 0 then [$t, null] else (.repositories[] | [$t, .full_name]) end' "$tmp/repos" || fail "repository list unreadable"
+# Complete: as many names as the total says, none twice. Anything short is a failed read (exit 3), never a scope mismatch.
+jq -es 'length > 0 and (map(select(.[1] != null)) as $r | ($r | length) == .[0][0] and ($r | map(.[1]) | unique | length) == ($r | length))' "$tmp/repos" >/dev/null 2>&1 || fail "repository list incomplete"
+jq -r '.[1] | select(. != null)' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
+# No repository at all is complete only for a caller that said what it expects (then it is a scope mismatch, below); otherwise as before.
+[ -s "$tmp/names" ] || [ -n "${ABOS_EXPECT_REPOS:-}" ] || fail "repository list incomplete"
+# ABOS_EXPECT_REPOS (owner/repo, space or line separated): the list just read, the one every request below walks, must equal it
+# (names compared without case) before any issue or comment is requested. There is no second listing to disagree with it.
+if [ -n "${ABOS_EXPECT_REPOS:-}" ]; then
+  tr -s '[:space:]' '\n' <<<"$ABOS_EXPECT_REPOS" | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u >"$tmp/expected"
+  tr 'A-Z' 'a-z' <"$tmp/names" | sort -u | cmp -s - "$tmp/expected" || scope_fail "installation repositories differ from the expected set"
+fi
 # A repository the business configured must be one we can read.
 : >"$tmp/listed"
-if [ -f "$HOME_DIR/config/repos" ]; then
-  tr -s '[:space:]' '\n' <"$HOME_DIR/config/repos" >"$tmp/configured" || fail "configured repositories unreadable"
+REPOS_FILE="${ABOS_REPOS_FILE:-$HOME_DIR/config/repos}"   # a pass for another owner names no list of this owner's repositories
+if [ -f "$REPOS_FILE" ]; then
+  tr -s '[:space:]' '\n' <"$REPOS_FILE" >"$tmp/configured" || fail "configured repositories unreadable"
   while IFS= read -r r <&3 || [ -n "$r" ]; do
     [ -n "$r" ] || continue
     case "$r" in */*) ;; *) r="$OWNER/$r" ;; esac
@@ -84,13 +97,13 @@ while IFS= read -r repo <&4 || [ -n "$repo" ]; do
     jq -n --arg o "$observed" --slurpfile i "$tmp/issues" --slurpfile a "$tmp/again" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | ($a | map({key: (.number | tostring), value: true}) | from_entries) as $now
       | if all($a[]; $on[.number | tostring] or .updated_at >= $o) and all($i[]; $now[.number | tostring]) then empty else error("changed") end' >/dev/null 2>&1 || fail "issues changed during the read: $repo"
   fi
-  jq -c --slurpfile i "$tmp/issues" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | select($on[.n | tostring]) | del(.n)' "$tmp/comments" >>"$tmp/records" 2>/dev/null || fail "comments unreadable: $repo"
+  jq -c --arg r "$repo" --slurpfile i "$tmp/issues" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | select($on[.n | tostring]) | .thread = ($r + "#" + (.n | tostring)) | del(.n)' "$tmp/comments" >>"$tmp/records" 2>/dev/null || fail "comments unreadable: $repo"
   # Over one page of comments, the same: a deletion while another arrives keeps the count and loses a row.
   if [ "$(wc -l <"$tmp/comments")" -ge 100 ]; then
     pages "/repos/$repo/issues/comments?sort=created&direction=asc&per_page=100" '.[] | {id, created_at}' "$tmp/again" || fail "comments unreadable: $repo"
     jq -en --arg o "$observed" --slurpfile c "$tmp/comments" --slurpfile a "$tmp/again" '($c | map({key: (.id | tostring), value: true}) | from_entries) as $had | ($a | map({key: (.id | tostring), value: true}) | from_entries) as $now | all($c[]; $now[.id | tostring]) and all($a[]; $had[.id | tostring] or .created_at >= $o)' >/dev/null 2>&1 || fail "comments changed during the read: $repo"
   fi
-  jq -c 'del(.number, .comments)' "$tmp/issues" >>"$tmp/records" 2>/dev/null || fail "descriptions unreadable: $repo"
+  jq -c --arg r "$repo" '.thread = ($r + "#" + (.number | tostring)) | del(.number, .comments)' "$tmp/issues" >>"$tmp/records" 2>/dev/null || fail "descriptions unreadable: $repo"
   echo "$repo" >>"$tmp/done"
 done 4<"$tmp/names"
 cmp -s "$tmp/names" "$tmp/done" || fail "not every repository was read"

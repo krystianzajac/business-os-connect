@@ -44,7 +44,8 @@ LOCKDIR="$PDIR/.lock"
 
 # ---------------------------------------------------------------- config
 
-CONF_KEYS="APP_ID CLIENT_ID APP_SLUG OWNER INSTALLATION_ID BOT_LOGIN BOT_USER_ID API_URL GIT_HOST SECRET_BACKEND REQUIRED_REPOS"
+CONF_KEYS="APP_ID CLIENT_ID APP_SLUG OWNER INSTALLATION_ID BOT_LOGIN BOT_USER_ID API_URL GIT_HOST SECRET_BACKEND REQUIRED_REPOS ALLOWED_OWNERS"
+OWNER_OVERRIDE=""
 
 conf_load() {
   local k line
@@ -65,6 +66,14 @@ conf_load() {
     *) die "API_URL must use https (plain http only for localhost testing)" ;;
   esac
   SECRET_BACKEND="${ABOS_GH_SECRET_BACKEND:-${SECRET_BACKEND:-keychain}}"
+  # One call may act for another owner of the same App, only if that owner is listed in ALLOWED_OWNERS (comma separated).
+  # The installation is then looked up for that owner when a token is minted; nothing about it is written to the config.
+  OWNER_OVERRIDE=""
+  if [ -n "${ABOS_GH_OWNER:-}" ] && [ "$(printf '%s' "$ABOS_GH_OWNER" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$OWNER" | tr 'A-Z' 'a-z')" ]; then
+    [[ "$ABOS_GH_OWNER" =~ ^[A-Za-z0-9-]+$ ]] || die "ABOS_GH_OWNER is not a GitHub account name"
+    case ",$(printf '%s' "$ALLOWED_OWNERS" | tr 'A-Z' 'a-z')," in *",$(printf '%s' "$ABOS_GH_OWNER" | tr 'A-Z' 'a-z'),"*) ;; *) die "owner '$ABOS_GH_OWNER' is not in ALLOWED_OWNERS for profile '$PROFILE'" ;; esac
+    OWNER="$(printf '%s' "$ABOS_GH_OWNER" | tr 'A-Z' 'a-z')"; INSTALLATION_ID=""; OWNER_OVERRIDE=1   # lower case, so one owner has one cache entry
+  fi
 }
 
 conf_require() {
@@ -77,6 +86,7 @@ conf_require() {
 
 conf_set() { # key value
   local key="$1" val="$2" tmp
+  [ -z "$OWNER_OVERRIDE" ] || die "config cannot be changed while ABOS_GH_OWNER names another owner"
   case " $CONF_KEYS " in *" $key "*) ;; *) die "unknown config key $key" ;; esac
   case "$val" in *$'\n'*) die "config values must be single-line" ;; esac
   mkdir -p "$PDIR"
@@ -246,11 +256,20 @@ cached_token() { # key min_ttl -> token on stdout if fresh enough
   printf '%s' "$c" | jq -r '.token'
 }
 
+resolve_installation() { # the installation of OWNER, from the App's own list; sets INSTALLATION_ID
+  api GET "/app/installations?per_page=100" "$(make_jwt)"
+  [ "$API_STATUS" = "200" ] || die "GET /app/installations failed: HTTP $API_STATUS $(api_msg)"
+  INSTALLATION_ID="$(printf '%s' "$API_BODY" | jq -r --arg o "$OWNER" '[.[] | select((.account.login | ascii_downcase) == ($o | ascii_downcase) and .suspended_at == null)] | first | .id // empty')"
+  [[ "$INSTALLATION_ID" =~ ^[0-9]+$ ]] || die "App is not installed (or is suspended) on '$OWNER'"
+}
+
 # get_token repos perms min_ttl [fresh] -> prints token; with fresh=1 the cache is
 # never read (a new token is always minted, then cached)
 get_token() {
   local repos="$1" perms="$2" min_ttl="$3" fresh="${4:-0}" key body tok exp
-  conf_require APP_ID INSTALLATION_ID
+  # For another owner the installation is looked up first, so the cache key (which holds it) is per installation:
+  # an owner that moves to a new installation never gets a token minted for the old one.
+  if [ -n "$OWNER_OVERRIDE" ]; then conf_require APP_ID; resolve_installation; else conf_require APP_ID INSTALLATION_ID; fi
   key="$(token_cache_key "$repos" "$perms")"
   if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
   lock_acquire
@@ -393,8 +412,9 @@ cmd_discover() {
 }
 
 commit_email() {
-  if [ -n "${BOT_USER_ID:-}" ]; then printf '%s+%s@users.noreply.github.com' "$BOT_USER_ID" "$BOT_LOGIN"
-  else printf '%s@users.noreply.github.com' "$BOT_LOGIN"; fi
+  local host="users.noreply.github.com"   # GitHub's no-reply host, kept apart from the local part
+  if [ -n "${BOT_USER_ID:-}" ]; then printf '%s+%s@%s' "$BOT_USER_ID" "$BOT_LOGIN" "$host"
+  else printf '%s@%s' "$BOT_LOGIN" "$host"; fi
 }
 
 # Run git with no interactive or askpass fallback, so a missing App credential can
@@ -601,6 +621,9 @@ cmd_config() { # non-secret configuration as JSON (for companion tools)
 # passed. Otherwise the record stays, marked pending revocation and no longer served from the cache,
 # and the next revoke, erase or forget retries it. Runs under the profile lock, like minting.
 cmd_revoke() {
+  # Revocation walks the whole profile token index, so it is never run for one named owner: the credential helper's
+  # erase for that owner must not invalidate another owner's cached tokens. Refused before the lock is taken.
+  [ -z "${ABOS_GH_OWNER:-}" ] || { log "revoke is profile-wide and is refused while ABOS_GH_OWNER is set"; return 1; }
   conf_load
   local k c tok exp code now pending=0 nk rc
   lock_acquire
@@ -681,6 +704,10 @@ EOF
 }
 
 cmd="${1:-help}"; [ $# -gt 0 ] && shift
+# Acting for another owner never maintains the profile: refused before any command can write (key, config, tokens).
+if [ -n "${ABOS_GH_OWNER:-}" ]; then
+  case "$cmd" in import-key|discover|set|validate|revoke|forget) die "'$cmd' maintains the profile and is refused while ABOS_GH_OWNER is set" ;; esac
+fi
 case "$cmd" in
   import-key) cmd_import_key "$@" ;;
   discover) cmd_discover ;;

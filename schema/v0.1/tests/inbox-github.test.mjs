@@ -126,3 +126,23 @@ test('a directory with notes, a retired entry and a shared account works: the en
   const { d, LEAD } = INSTALLED(); const dir = tempDir('installed-'); const go = (x, args = [ME]) => { writeFileSync(join(dir, 'd.json'), JSON.stringify(x)); return run({ repos: { a: [thread(1, [say({ ...M(1), from: LEAD })])] } }, { args, ABOS_DIRECTORY: join(dir, 'd.json') }); };
   good(go(d), ['EX-TST-M1']); for (const p of [LEAD, 'agent:example-assurance']) good(go(d, [p]), []); for (const p of ['agent:example-architect', 'human:founder']) { const r = go(d, [p]); assert.deepEqual([r.status, r.out.fresh_source, r.out.items], [3, false, []]); assert.match(r.out.reason, /another entry holds its account/); } failed(go({ ...d, principals: d.principals.map((p) => (p.id === LEAD ? { ...p, github_app: 'x' } : p)) }));
 });
+
+test('an expected repository set: the listing that is walked must equal it, checked before any issue or comment is requested', () => {
+  const world = { repos: { a: [thread(1, [say(M(1))])], b: [thread(1, [say(M(2))])] } };
+  good(run(world, { ABOS_EXPECT_REPOS: 'EXAMPLE/b example/a' }), ['EX-TST-M1', 'EX-TST-M2']);        // any order, any case
+  good(run(world, { ABOS_EXPECT_REPOS: 'example/a\nexample/b\n' }), ['EX-TST-M1', 'EX-TST-M2']);
+  for (const expect of ['example/a', 'example/a example/b example/c', 'example/c', 'other/a example/b']) {
+    const r = run(world, { ABOS_EXPECT_REPOS: expect });
+    assert.equal(r.status, 4, expect + r.text + r.err); assert.match(r.out.read_error, /differ from the expected set/); assert.deepEqual(r.out.records, []); assert.equal(r.out.fresh_source, undefined);
+    assert.equal(/\/issues/.test(String(r.calls)), false, `no issue or comment was requested: ${expect}`);   // nothing of an unexpected installation is read
+  }
+  // Exit 4 only for a COMPLETE listing that differs; a listing that is short is a failed read (exit 3), so the whole wake fails loudly.
+  const none = run({ repos: { a: [] }, list: [], total: 0 }, { ABOS_EXPECT_REPOS: 'example/a' }); assert.equal(none.status, 4, none.text + none.err);   // no rows, total 0: a mismatch
+  for (const [what, w] of [['no rows, total 1', { repos: { a: [] }, list: [], total: 1 }], ['fewer rows than the total', { repos: { a: [], b: [] }, list: ['a'], total: 2 }]]) {
+    for (const extra of [{ ABOS_EXPECT_REPOS: 'example/a' }, { ABOS_EXPECT_REPOS: 'example/a example/b' }, {}]) {
+      const r = run(w, extra); assert.equal(r.status, 3, `${what} ${JSON.stringify(extra)} ${r.text}${r.err}`); assert.match(r.out.read_error, /repository list incomplete/); assert.equal(/\/issues/.test(String(r.calls)), false);
+    }
+  }
+  assert.equal(run({ repos: { a: [] }, list: [], total: 0 }).status, 3);                                    // empty and no expectation: still the old failure
+  good(run(world, { ABOS_EXPECT_REPOS: '' }), ['EX-TST-M1', 'EX-TST-M2']);                                  // unset or empty: no check, as before
+});

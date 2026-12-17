@@ -37,6 +37,7 @@
             "properties": {
               "mode": { "enum": ["EVENT", "SCHEDULED", "SESSION", "HUMAN_ASSISTED"] },
               "from": { "description": "Principals whose verified requests may start this one. An empty list is nobody.", "type": "array", "uniqueItems": true, "items": { "$ref": "vocabulary.schema.json#/$defs/principalId" } },
+              "threads": { "description": "Per sender listed in from: the only threads (owner/repo#number) it may start this principal from. A sender with no entry may start it from anywhere.", "type": "object", "propertyNames": { "$ref": "vocabulary.schema.json#/$defs/principalId" }, "additionalProperties": { "type": "array", "uniqueItems": true, "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[1-9][0-9]*$" } } },
               "cadence": { "type": "string", "maxLength": 120 },
               "evidence": { "type": "string", "format": "uri" },
               "observed_at": { "type": "string", "format": "date-time" }
