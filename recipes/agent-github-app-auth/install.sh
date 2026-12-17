@@ -4,7 +4,15 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 DEST="${ABOS_HOME:-$HOME/.ai-business-os}/bin"
-if [ "${1:-}" != "--skip-tests" ]; then "$SRC/tests/run_tests.sh" >/dev/null || { echo "tests failed; not installing" >&2; exit 1; }; fi
+if [ "${1:-}" != "--skip-tests" ]; then
+  log="$(mktemp "${TMPDIR:-/tmp}/abos-install-tests.XXXXXX")"
+  if ! "$SRC/tests/run_tests.sh" > "$log" 2>&1; then
+    # Show why: missing prerequisites, failing checks and the summary line.
+    grep -E '^  FAIL|^       |^missing prerequisite|^passed:' "$log" >&2 || tail -20 "$log" >&2
+    rm -f "$log"; echo "tests failed; not installing (full run: $SRC/tests/run_tests.sh)" >&2; exit 1
+  fi
+  echo "tests: $(grep '^passed:' "$log")"; rm -f "$log"
+fi
 mkdir -p "$DEST"
 for f in abos-gh-app abos-watch abos-doorbell; do
   install -m 0755 "$SRC/bin/$f" "$DEST/.$f.new" && mv "$DEST/.$f.new" "$DEST/$f"
