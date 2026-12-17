@@ -79,6 +79,18 @@ class Broker(unittest.TestCase):
                 r = self.run_b(*args, ABOS_GH_OWNER=o); self.assertNotEqual(r.returncode, 0, (args, o)); self.assertIn("maintains the profile", r.stderr)
         self.assertEqual(state(), before); self.assertEqual(len(CALLS), calls)
 
+    def test_the_helper_erase_for_one_owner_leaves_the_other_owners_cache_intact(self):
+        self.run_b("set", "ALLOWED_OWNERS", "second-owner")
+        self.assertEqual(self.token().stdout, "tok-for-111"); self.assertEqual(self.token(ABOS_GH_OWNER="second-owner").stdout, "tok-for-222")
+        index = Path(self.home) / "github-app/codex/token-index"; before = index.read_text(); CALLS.clear()
+        def erase(path, **env): return subprocess.run([str(BROKER), "git-credential", "erase"], input=f"protocol=https\nhost=github.com\npath={path}\n\n", env={**self.base, **env}, capture_output=True, text=True)
+        for owner, path, other in (("second-owner", "second-owner/x.git", None), ("first-owner", "first-owner/x.git", None)):
+            erase(path, ABOS_GH_OWNER=owner)                                              # an auth failure for this owner
+            self.assertEqual(index.read_text(), before); self.assertEqual([c for c in CALLS if c[0] == "DELETE"], [])
+        self.assertEqual(self.token().stdout, "tok-for-111"); self.assertEqual(self.token(ABOS_GH_OWNER="second-owner").stdout, "tok-for-222")
+        self.assertEqual([c for c in CALLS if c[0] == "POST"], [])                           # both still served from their caches: nothing was revoked or re-minted
+        r = self.run_b("revoke", ABOS_GH_OWNER="second-owner"); self.assertNotEqual(r.returncode, 0)
+
     def test_a_suspended_or_missing_installation_is_refused(self):
         self.run_b("set", "ALLOWED_OWNERS", "gone-owner,not-installed")
         for o in ("gone-owner", "not-installed"):

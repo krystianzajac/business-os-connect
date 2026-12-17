@@ -620,6 +620,9 @@ cmd_config() { # non-secret configuration as JSON (for companion tools)
 # passed. Otherwise the record stays, marked pending revocation and no longer served from the cache,
 # and the next revoke, erase or forget retries it. Runs under the profile lock, like minting.
 cmd_revoke() {
+  # Revocation walks the whole profile token index, so it is never run for one named owner: the credential helper's
+  # erase for that owner must not invalidate another owner's cached tokens. Refused before the lock is taken.
+  [ -z "${ABOS_GH_OWNER:-}" ] || { log "revoke is profile-wide and is refused while ABOS_GH_OWNER is set"; return 1; }
   conf_load
   local k c tok exp code now pending=0 nk rc
   lock_acquire

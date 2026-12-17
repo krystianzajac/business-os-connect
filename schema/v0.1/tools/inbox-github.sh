@@ -16,6 +16,8 @@ OWNER="${ABOS_OWNER:-$(cat "$HOME_DIR/config/owner" 2>/dev/null || true)}"
 [ -n "$OWNER" ] || { echo "inbox-github: set ABOS_OWNER or $HOME_DIR/config/owner" >&2; exit 2; }
 [[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "inbox-github: bad owner" >&2; exit 2; }
 observed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# A scope mismatch is its own exit (4), so a caller can skip this one owner and go on: it is not an unreadable source.
+scope_fail() { jq -n --arg o "$observed" --arg e "$1" '{mode: "live", observed_at: $o, records: [], read_error: $e}'; exit 4; }
 fail() { jq -n --arg o "$observed" --arg e "$1" '{mode: "live", observed_at: $o, records: [], read_error: $e}'; exit 3; }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/inbox.XXXXXX" 2>/dev/null || TMPDIR=/tmp mktemp -d)" || exit 3; trap 'rm -rf "$tmp"' EXIT
@@ -48,8 +50,16 @@ pages() {
   done
 }
 pages "/installation/repositories?per_page=100" '.total_count as $t | .repositories[] | [$t, .full_name]' "$tmp/repos" || fail "repository list unreadable"
+# An installation that holds no repository at all is, for a caller that expects some, a scope mismatch, not an unreadable list.
+[ -s "$tmp/repos" ] || [ -z "${ABOS_EXPECT_REPOS:-}" ] || scope_fail "installation repositories differ from the expected set"
 jq -es 'length > 0 and length == .[0][0] and (map(.[1]) | unique | length) == length' "$tmp/repos" >/dev/null 2>&1 || fail "repository list incomplete"
 jq -r '.[1]' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
+# ABOS_EXPECT_REPOS (owner/repo, space or line separated): the list just read, the one every request below walks, must equal it
+# (names compared without case) before any issue or comment is requested. There is no second listing to disagree with it.
+if [ -n "${ABOS_EXPECT_REPOS:-}" ]; then
+  tr -s '[:space:]' '\n' <<<"$ABOS_EXPECT_REPOS" | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u >"$tmp/expected"
+  tr 'A-Z' 'a-z' <"$tmp/names" | sort -u | cmp -s - "$tmp/expected" || scope_fail "installation repositories differ from the expected set"
+fi
 # A repository the business configured must be one we can read.
 : >"$tmp/listed"
 REPOS_FILE="${ABOS_REPOS_FILE:-$HOME_DIR/config/repos}"   # a pass for another owner names no list of this owner's repositories
