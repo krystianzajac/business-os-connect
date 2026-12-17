@@ -121,15 +121,23 @@ secret_put() { # name ; value on stdin
   esac
 }
 
-secret_get() { # name -> decoded value on stdout, non-zero if absent
-  local name="$1" v
+# secret_get name -> decoded value on stdout. Exit 0: read. Exit 1: the store says there is no such
+# secret (keychain: item not found; file: no file). Exit 2: the store could not be read (keychain
+# locked or unavailable, unreadable file, undecodable value). Exit 2 never proves a secret is gone;
+# callers that track tokens must keep the record and retry (see cmd_revoke and get_token).
+secret_get() {
+  local name="$1" v rc
   case "$SECRET_BACKEND" in
-    keychain) v="$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)" || return 1 ;;
-    file) [ -f "$PDIR/secrets/$name" ] || return 1; v="$(cat "$PDIR/secrets/$name")" ;;
+    keychain)
+      if v="$(security find-generic-password -a "$name" -s "$(kc_service)" -w 2>/dev/null)"; then rc=0; else rc=$?; fi
+      if [ "$rc" -ne 0 ]; then [ "$rc" -eq 44 ] && return 1; return 2; fi ;;
+    file)
+      [ -e "$PDIR/secrets/$name" ] || return 1
+      v="$(cat "$PDIR/secrets/$name" 2>/dev/null)" || return 2 ;;
     *) die "unknown SECRET_BACKEND '$SECRET_BACKEND'" ;;
   esac
-  [ -n "$v" ] || return 1
-  printf '%s' "$v" | base64 --decode
+  [ -n "$v" ] || return 2
+  printf '%s' "$v" | base64 --decode 2>/dev/null || return 2
 }
 
 secret_del() { # name
@@ -243,6 +251,10 @@ get_token() {
   if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then printf '%s' "$tok"; return 0; fi
   lock_acquire
   if [ "$fresh" != 1 ] && tok="$(cached_token "$key" "$min_ttl")"; then lock_release; printf '%s' "$tok"; return 0; fi
+  # A cached entry the store cannot read may still be a live token: never replace it unseen.
+  if secret_get "$key" >/dev/null 2>&1; then :; else
+    [ "$?" -ne 2 ] || { lock_release; die "token store unreadable for $key; not minting a replacement (a token may still be live there). Retry when the secret store is available"; }
+  fi
   body="$(jq -nc --arg r "$repos" --argjson p "${perms:-null}" '
       (if $r == "" then {} else {repositories: ($r | split(","))} end)
     + (if $p == null then {} else {permissions: $p} end)')" || die "invalid --perms JSON"
@@ -252,12 +264,20 @@ get_token() {
   exp="$(printf '%s' "$API_BODY" | jq -r '.expires_at | fromdateiso8601')"
   # A still-live token under this key is superseded, not forgotten: it moves to its own entry
   # in the revocation index, so `revoke` still reaches it. Expired superseded entries are dropped.
-  local old k c e now; now="$(date +%s)"
+  # Only a missing secret, or a valid expiry time in the past, lets an entry go. An entry the store
+  # cannot read, or whose expiry is missing or invalid, is kept and reported; revoke retries it.
+  local old k c e now rc; now="$(date +%s)"
   for k in $(secret_list_tokens); do
     case "$k" in token-s-*) ;; *) continue ;; esac
-    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }
-    e="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || e=0
-    [[ "$e" =~ ^[0-9]{1,12}$ ]] && [ "$e" -gt "$now" ] || { secret_del "$k"; token_index_del "$k"; }
+    if c="$(secret_get "$k" 2>/dev/null)"; then rc=0; else rc=$?; fi
+    if [ "$rc" -eq 1 ]; then token_index_del "$k"; continue; fi
+    if [ "$rc" -ne 0 ]; then log "warning: $k unreadable; kept, still counted as outstanding (run revoke when the store is available)"; continue; fi
+    e="$(printf '%s' "$c" | jq -r '.exp // empty' 2>/dev/null)" || e=""
+    if [[ "$e" =~ ^[0-9]{1,12}$ ]] && [ "$e" -gt 0 ]; then
+      [ "$e" -gt "$now" ] || { secret_del "$k"; token_index_del "$k"; }
+    else
+      log "warning: $k has no valid expiry; kept, still counted as outstanding (run revoke)"
+    fi
   done
   if old="$(secret_get "$key" 2>/dev/null)" && [ -n "$old" ]; then
     k="token-s-$now-$$-$RANDOM"
@@ -465,7 +485,10 @@ cmd_status() {
   if secret_get private-key >/dev/null 2>&1; then echo "private key:    present"; else echo "private key:    MISSING"; fi
   local k c now; now="$(date +%s)"
   for k in $(secret_list_tokens); do
-    c="$(secret_get "$k" 2>/dev/null)" || continue
+    if c="$(secret_get "$k" 2>/dev/null)"; then :; else
+      [ "$?" -ne 2 ] || printf 'cached %s: UNREADABLE in the secret store (still counted as outstanding)\n' "$k"
+      continue
+    fi
     printf 'cached %s%s: expires in %ss, repos=%s, perms=%s\n' "$k" \
       "$(printf '%s' "$c" | jq -r 'if .pending_revocation then " (PENDING REVOCATION)" else "" end')" \
       "$(( $(printf '%s' "$c" | jq -r .exp) - now ))" \
@@ -575,17 +598,24 @@ cmd_config() { # non-secret configuration as JSON (for companion tools)
 # and the next revoke, erase or forget retries it. Runs under the profile lock, like minting.
 cmd_revoke() {
   conf_load
-  local k c tok exp code now pending=0 nk
+  local k c tok exp code now pending=0 nk rc
   lock_acquire
   now="$(date +%s)"
   for k in $(secret_list_tokens); do
-    c="$(secret_get "$k" 2>/dev/null)" || { token_index_del "$k"; continue; }   # no secret: nothing to revoke
+    if c="$(secret_get "$k" 2>/dev/null)"; then rc=0; else rc=$?; fi
+    if [ "$rc" -eq 1 ]; then token_index_del "$k"; continue; fi   # the store says there is no secret: nothing to revoke
+    if [ "$rc" -ne 0 ]; then   # unreadable is not gone: keep the record and retry later
+      pending=$((pending + 1)); log "warning: $k could not be read from the secret store; kept as outstanding, retried on the next revoke"; continue
+    fi
     tok="$(printf '%s' "$c" | jq -r '.token // empty' 2>/dev/null)" || tok=""
-    exp="$(printf '%s' "$c" | jq -r '.exp // 0' 2>/dev/null)" || exp=0
-    [[ "$exp" =~ ^[0-9]{1,12}$ ]] || exp=0
-    if [ -z "$tok" ] || [ "$exp" -le "$now" ]; then
-      [ -z "$tok" ] || log "dropped $k (expired)"
-      secret_del "$k"; token_index_del "$k"; continue
+    exp="$(printf '%s' "$c" | jq -r '.exp // empty' 2>/dev/null)" || exp=""
+    # Only a valid expiry time in the past shows the token is dead without asking GitHub. A missing or
+    # invalid expiry shows nothing: ask GitHub, and keep the record if it cannot be confirmed.
+    if [[ "$exp" =~ ^[0-9]{1,12}$ ]] && [ "$exp" -gt 0 ] && [ "$exp" -le "$now" ]; then
+      log "dropped $k (expired)"; secret_del "$k"; token_index_del "$k"; continue
+    fi
+    if [ -z "$tok" ]; then
+      pending=$((pending + 1)); log "warning: $k holds no readable token and no valid expiry; kept as outstanding"; continue
     fi
     code="$( (api DELETE /installation/token "$tok"; printf '%s' "$API_STATUS") 2>/dev/null)" || code=""
     case "$code" in
