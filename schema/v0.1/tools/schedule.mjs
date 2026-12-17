@@ -8,10 +8,11 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { OCCURRENCE_FIELDS, namedFields, droppedFields, NOT_ALLOWED } from './named-fields.mjs';
+import { isMain } from '../lib/main.js';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
@@ -45,7 +46,9 @@ export function addDuration(ms, dur, sign = 1) {
   const m = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(dur || '');
   if (!m) return NaN;
   const [y, mo, w, d, h, mi, s] = m.slice(1).map((x) => Number(x || 0));
-  const dt = new Date(ms); dt.setUTCMonth(dt.getUTCMonth() + sign * (y * 12 + mo));
+  const dt = new Date(ms); const day = dt.getUTCDate();
+  // Months move to the same day, or the month's last day when it has fewer (31 March less a month is 28 or 29 February).
+  dt.setUTCDate(1); dt.setUTCMonth(dt.getUTCMonth() + sign * (y * 12 + mo)); dt.setUTCDate(Math.min(day, dim(dt.getUTCFullYear(), dt.getUTCMonth() + 1)));
   return dt.getTime() + sign * ((w * 7 + d) * DAY + h * 3600e3 + mi * 60e3 + s * 1000);
 }
 const validTz = (tz) => { try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return true; } catch { return false; } };
@@ -81,6 +84,7 @@ function calendarMatch(rule, n) {
     const monday = start - ((weekday(start) + 6) % 7);
     return Math.floor((n - monday) / 7) % every === 0 && (byday || [{ wd: weekday(start) }]).some((b) => b.wd === weekday(n));
   }
+  if (p.FREQ !== 'MONTHLY') throw new Error(`calendar rule: FREQ ${p.FREQ} is not supported (DAILY, WEEKLY or MONTHLY)`);
   const d = dayStr(n); const y = +d.slice(0, 4); const m = +d.slice(5, 7); const day = +d.slice(8, 10); const len = dim(y, m);
   if (((y - +rule.dtstart.slice(0, 4)) * 12 + m - +rule.dtstart.slice(5, 7)) % every !== 0) return false;
   if (p.BYMONTHDAY) return p.BYMONTHDAY.split(',').map(Number).some((md) => (md > 0 ? md : len + md + 1) === day);
@@ -113,6 +117,8 @@ export function expectedDues(r, fromMs, toMs) {
 }
 
 // ---- assessment
+/** The one due boundary: past due only strictly after the due instant. At the due instant it is still ahead. */
+export const pastDue = (dueMs, t) => dueMs < t;
 /** Gap allowed between activity signs on a running occurrence when the responsibility sets no max_activity_gap. */
 export const DEFAULT_ACTIVITY_GAP = 'PT2H';
 const says = (s) => typeof s === 'string' && /[\p{L}\p{N}]/u.test(s);
@@ -169,7 +175,7 @@ export function assess(responsibilities, occurrences, now, opts = {}) {
       if (o.state === 'unknown') flag('unknown_outcome', id, `dispatch ${o.dispatch_key || '(no key)'} outcome unknown: reconcile before any retry; never auto-retried`);
       const moved = typeof id === 'string' && Number.isFinite(Date.parse(o.due_at)) && id.split('@')[1] !== localDate(Date.parse(o.due_at), r.timezone);
       if (r.protected && (o.state === 'cancelled' || moved) && !o.change_reason) flag('silent_change', id, `protected occurrence ${o.state === 'cancelled' ? 'cancelled' : `moved to ${o.due_at}`} without change_reason`);
-      if (done.has(id) || verified(o) || reported.has(id) || ['cancelled', 'unknown'].includes(o.state) || !(Date.parse(o.due_at) < t)) continue;
+      if (done.has(id) || verified(o) || reported.has(id) || ['cancelled', 'unknown'].includes(o.state) || !pastDue(Date.parse(o.due_at), t)) continue;
       reported.add(id);
       if (o.state === 'running') flag('overdue_running', id, `running past due ${o.due_at}`);
       else flag('missed', id, `due ${o.due_at} passed; state ${o.state}, no verified completion`);
@@ -177,7 +183,7 @@ export function assess(responsibilities, occurrences, now, opts = {}) {
     // A one-time date is never too old to be missed; a repeating rule looks back lookbackDays.
     const expected = expectedDues(r, ['calendar', 'business_day'].includes(r.rule.kind) ? from : -Infinity, to);
     duties.push({ r, expected });
-    for (const e of expected) if (Date.parse(e.due_at) < t && !byId.has(e.occurrence_id)) flag('missed', e.occurrence_id, `due ${e.due_at} passed with no occurrence recorded`);
+    for (const e of expected) if (pastDue(Date.parse(e.due_at), t) && !byId.has(e.occurrence_id)) flag('missed', e.occurrence_id, `due ${e.due_at} passed with no occurrence recorded`);
     // Every open record is listed as itself; a shared id never lets one record hide another.
     const inWindow = (o) => Date.parse(o.due_at) >= t && Date.parse(o.due_at) < to;
     const entry = (o) => ({ occurrence_id: o.occurrence_id, date: o.occurrence_id.split('@')[1], due_at: o.due_at, ready_at: o.ready_at, state: stateOf(o), ...passed(o) });
@@ -257,8 +263,7 @@ export function forwardCalendar(assessment, days, checker) {
   return { from: assessment.now, to: new Date(end).toISOString(), items, exceptions, ready_open: assessment.ready_open, ...(checker ? { checker } : {}) };
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
+if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const [cmd, rf, of] = argv;

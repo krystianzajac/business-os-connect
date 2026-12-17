@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/results/test-report@1.schema.json",
+  "title": "One test run on one commit",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "commit",
+    "command",
+    "outcome",
+    "passed",
+    "failed",
+    "skipped"
+  ],
+  "properties": {
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "The full commit id."
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "The command that was run."
+    },
+    "outcome": {
+      "enum": [
+        "pass",
+        "fail",
+        "not_run"
+      ]
+    },
+    "passed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "environment": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Where it ran."
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "What the numbers do not show."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "pass"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "passed": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "failed": {
+            "type": "integer",
+            "maximum": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "fail"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "not_run"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "properties": {
+          "passed": {
+            "type": "integer",
+            "maximum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "maximum": 0
+          }
+        }
+      }
+    }
+  ]
+}
