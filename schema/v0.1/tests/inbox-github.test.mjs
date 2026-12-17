@@ -136,6 +136,13 @@ test('an expected repository set: the listing that is walked must equal it, chec
     assert.equal(r.status, 4, expect + r.text + r.err); assert.match(r.out.read_error, /differ from the expected set/); assert.deepEqual(r.out.records, []); assert.equal(r.out.fresh_source, undefined);
     assert.equal(/\/issues/.test(String(r.calls)), false, `no issue or comment was requested: ${expect}`);   // nothing of an unexpected installation is read
   }
-  const none = run({ repos: { a: [] }, list: [] }, { ABOS_EXPECT_REPOS: 'example/a' }); assert.equal(none.status, 4, none.text + none.err);   // an installation with no repository at all
+  // Exit 4 only for a COMPLETE listing that differs; a listing that is short is a failed read (exit 3), so the whole wake fails loudly.
+  const none = run({ repos: { a: [] }, list: [], total: 0 }, { ABOS_EXPECT_REPOS: 'example/a' }); assert.equal(none.status, 4, none.text + none.err);   // no rows, total 0: a mismatch
+  for (const [what, w] of [['no rows, total 1', { repos: { a: [] }, list: [], total: 1 }], ['fewer rows than the total', { repos: { a: [], b: [] }, list: ['a'], total: 2 }]]) {
+    for (const extra of [{ ABOS_EXPECT_REPOS: 'example/a' }, { ABOS_EXPECT_REPOS: 'example/a example/b' }, {}]) {
+      const r = run(w, extra); assert.equal(r.status, 3, `${what} ${JSON.stringify(extra)} ${r.text}${r.err}`); assert.match(r.out.read_error, /repository list incomplete/); assert.equal(/\/issues/.test(String(r.calls)), false);
+    }
+  }
+  assert.equal(run({ repos: { a: [] }, list: [], total: 0 }).status, 3);                                    // empty and no expectation: still the old failure
   good(run(world, { ABOS_EXPECT_REPOS: '' }), ['EX-TST-M1', 'EX-TST-M2']);                                  // unset or empty: no check, as before
 });

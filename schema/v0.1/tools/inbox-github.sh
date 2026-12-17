@@ -49,11 +49,13 @@ pages() {
     last=$count; n=$((n + 1)); [ "$n" -le 1000 ] || return 1
   done
 }
-pages "/installation/repositories?per_page=100" '.total_count as $t | .repositories[] | [$t, .full_name]' "$tmp/repos" || fail "repository list unreadable"
-# An installation that holds no repository at all is, for a caller that expects some, a scope mismatch, not an unreadable list.
-[ -s "$tmp/repos" ] || [ -z "${ABOS_EXPECT_REPOS:-}" ] || scope_fail "installation repositories differ from the expected set"
-jq -es 'length > 0 and length == .[0][0] and (map(.[1]) | unique | length) == length' "$tmp/repos" >/dev/null 2>&1 || fail "repository list incomplete"
-jq -r '.[1]' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
+# An empty page still gives its total, as a row with no name, so a list with no rows and a total above 0 is seen as incomplete.
+pages "/installation/repositories?per_page=100" '.total_count as $t | if (.repositories | length) == 0 then [$t, null] else (.repositories[] | [$t, .full_name]) end' "$tmp/repos" || fail "repository list unreadable"
+# Complete: as many names as the total says, none twice. Anything short is a failed read (exit 3), never a scope mismatch.
+jq -es 'length > 0 and (map(select(.[1] != null)) as $r | ($r | length) == .[0][0] and ($r | map(.[1]) | unique | length) == ($r | length))' "$tmp/repos" >/dev/null 2>&1 || fail "repository list incomplete"
+jq -r '.[1] | select(. != null)' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
+# No repository at all is complete only for a caller that said what it expects (then it is a scope mismatch, below); otherwise as before.
+[ -s "$tmp/names" ] || [ -n "${ABOS_EXPECT_REPOS:-}" ] || fail "repository list incomplete"
 # ABOS_EXPECT_REPOS (owner/repo, space or line separated): the list just read, the one every request below walks, must equal it
 # (names compared without case) before any issue or comment is requested. There is no second listing to disagree with it.
 if [ -n "${ABOS_EXPECT_REPOS:-}" ]; then

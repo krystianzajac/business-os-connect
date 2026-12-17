@@ -412,8 +412,9 @@ cmd_discover() {
 }
 
 commit_email() {
-  if [ -n "${BOT_USER_ID:-}" ]; then printf '%s+%s@users.noreply.github.com' "$BOT_USER_ID" "$BOT_LOGIN"
-  else printf '%s@users.noreply.github.com' "$BOT_LOGIN"; fi
+  local host="users.noreply.github.com"   # GitHub's no-reply host, kept apart from the local part
+  if [ -n "${BOT_USER_ID:-}" ]; then printf '%s+%s@%s' "$BOT_USER_ID" "$BOT_LOGIN" "$host"
+  else printf '%s@%s' "$BOT_LOGIN" "$host"; fi
 }
 
 # Run git with no interactive or askpass fallback, so a missing App credential can
