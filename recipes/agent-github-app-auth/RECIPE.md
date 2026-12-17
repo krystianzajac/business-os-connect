@@ -205,7 +205,7 @@ Prove isolation with **non-secret canaries** (the test suite simulates a global 
 
 - Offline suite, expected result `passed: N  failed: 0`:
   - Linux, or macOS without `--keychain` (file backend; this is what CI runs): **112** checks.
-  - macOS with `tests/run_tests.sh --keychain` (the broker checks also against the keychain backend): **144** checks (112 plus 32 keychain-backend checks).
+  - macOS with `tests/run_tests.sh --keychain` (the broker checks also against the keychain backend): **144** checks expected (112 plus 32 keychain-backend checks; this count is worked out, not yet run in this version).
   - The checks cover:
     - JWT signing verified by the mock server, caching, renewal and concurrency (one mint for six parallel callers);
     - scope denial, revocation, credential-helper isolation, scope and refusal cases, askpass fallback, TTY refusal and validation pass/fail on a fresh token;
