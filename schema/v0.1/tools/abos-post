@@ -26,6 +26,7 @@ OUTBOX="$HOME_DIR/state/outbox.jsonl"
 PENDING="$HOME_DIR/state/outbox.pending"
 die() { echo "abos-post: $*" >&2; exit 2; }
 [[ "$OWNER" =~ ^[A-Za-z0-9-]+$ ]] || die "owner must be a GitHub account name (letters, digits and hyphens)"
+export ABOS_GH_OWNER="$OWNER"   # the broker mints its token for the owner being posted to (it refuses one not in ALLOWED_OWNERS)
 
 repo="${1:-}"; num="${2:-}"; shift 2 || die "usage: abos-post REPO NUMBER --id ... --to ... --type ... --text FILE"
 [[ "$repo" =~ ^[A-Za-z0-9._-]+$ && "$num" =~ ^0*([1-9][0-9]*)$ ]] || die "REPO (name only) and NUMBER required"

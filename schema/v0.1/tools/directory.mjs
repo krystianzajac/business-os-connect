@@ -41,14 +41,15 @@ export function check(dir) {
  * account of every entry, whatever its status, so an account two entries hold is recognised as nobody's.
  */
 export function toAlpha(dir) {
-  const principals = {}; const wake_from = {}; const holders = [];
+  const principals = {}; const wake_from = {}; const wake_threads = {}; const holders = [];
   for (const p of dir.principals || []) {
     for (const t of p.transports || []) holders.push({ principal: p.id, login: t.login, user_id: t.user_id });
     if (!['ACTIVE', 'DEGRADED'].includes(p.status)) continue;
     if (p.wake && Object.hasOwn(p.wake, 'from')) wake_from[p.id] = Array.isArray(p.wake.from) ? p.wake.from : []; // present but malformed: nobody
+    if (p.wake && Object.hasOwn(p.wake, 'threads')) wake_threads[p.id] = p.wake.threads; // kept as written: the reader refuses everyone if it is malformed
     principals[p.id] = (p.transports || []).filter((t) => t.provider === 'github').map((t) => ({ login: t.login, user_id: t.user_id, verified_at: t.verified_at }));
   }
-  return { principals, wake_from, holders };
+  return { principals, wake_from, wake_threads, holders };
 }
 
 if (isMain(import.meta.url)) {

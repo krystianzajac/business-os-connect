@@ -96,7 +96,13 @@ const authorOf = (rec) => plain(rec.user.login, /[^\w.[\]-]/g, 60) || 'unknown';
 /** Whether a row's sender is one the directory lets start `principal`. */
 const mayWake = (directory, principal) => {
   const allowed = directory && directory.wake_from && Object.hasOwn(directory.wake_from, principal) ? directory.wake_from[principal] : []; // no list: nobody (the command line refuses to run without one)
-  return (i) => Array.isArray(allowed) && allowed.includes(i.from);
+  // A sender with an entry in wake.threads may start this principal only from the threads listed ("owner/repo#number"), and nobody
+  // else may start it from those threads. A sender with no entry, on a thread nobody holds, is unrestricted.
+  const bound = directory && directory.wake_threads && Object.hasOwn(directory.wake_threads, principal) ? directory.wake_threads[principal] : {};
+  if (!bound || typeof bound !== 'object' || Array.isArray(bound)) return () => false; // a binding that is not a map starts nobody
+  const held = new Set(Object.values(bound).flatMap((l) => (Array.isArray(l) ? l : [])));
+  const where = (i) => (Object.hasOwn(bound, i.from) ? Array.isArray(bound[i.from]) && typeof i.thread === 'string' && bound[i.from].includes(i.thread) : !held.has(i.thread));
+  return (i) => Array.isArray(allowed) && allowed.includes(i.from) && where(i);
 };
 
 /** Open requests addressed to `principal`. Items carry envelope fields only, never message bodies. */
@@ -152,7 +158,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   const pending = sure.filter((p) => p.env.to.includes(principal) && awaits(p.env) && !ended(p))
     .map((p) => ({ started: started(p), ...p })).map(({ started, env, rec, attribution }) => ({ started, expires_at: env.expires_at,
       message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, due: env.due ?? null,
-      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(wants(env) ? { result_format: wants(env) } : {}),
+      overdue: !!env.due && Date.parse(env.due) < t, created_at: rec.created_at, url: rec.html_url || null, ...(typeof rec.thread === 'string' ? { thread: rec.thread } : {}), attribution, ...(wants(env) ? { result_format: wants(env) } : {}),
     }));
   // Replied to but not finished: in progress, which starts nothing.
   const row = ({ started, expires_at, ...rest }) => rest;
@@ -166,7 +172,7 @@ export function inbox(snapshot, { principal, directory, now, lead }) {
   // Only with the request it answers: mine, to its sender, posted before it and, when I used the id more than once, the one it names.
   const refusal = (p) => sure.filter((q) => q.env.from === principal && q.env.to.includes(p.env.from) && (p.env.in_reply_to || []).includes(q.env.message_id) && later(p.rec, q.rec) === true && meant(q, p) === 'this').map((q) => misses(q.env, p.env)).find(Boolean);
   const unread = sure.filter((p) => p.env.to.includes(principal) && !QUIET.includes(p.env.type) && !awaits(p.env) && !repliesFor(p).some((r) => meant(p, r) === 'this'))
-    .map((p) => ({ ...p, refused: refusal(p) })).map(({ env, rec, attribution, refused }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, attribution, ...(env.result ? { result_format: env.result.format } : {}), ...(refused ? { refused } : {}) }))
+    .map((p) => ({ ...p, refused: refusal(p) })).map(({ env, rec, attribution, refused }) => ({ message_id: env.message_id, from: env.from, type: env.type, label: env.label ?? null, created_at: rec.created_at, url: rec.html_url || null, ...(typeof rec.thread === 'string' ? { thread: rec.thread } : {}), attribution, ...(env.result ? { result_format: env.result.format } : {}), ...(refused ? { refused } : {}) }))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   // An edited one is shown whatever it says now, until a reply newer than the edit.
   const after = ({ env, rec }) => answered(env.message_id, rec, env.from) && (!edited(rec) || repliesTo(env.message_id, rec, env.from).some((r) => Date.parse(r.rec.created_at) > Date.parse(rec.updated_at)));

@@ -52,8 +52,9 @@ jq -es 'length > 0 and length == .[0][0] and (map(.[1]) | unique | length) == le
 jq -r '.[1]' "$tmp/repos" >"$tmp/names" || fail "repository list unreadable"
 # A repository the business configured must be one we can read.
 : >"$tmp/listed"
-if [ -f "$HOME_DIR/config/repos" ]; then
-  tr -s '[:space:]' '\n' <"$HOME_DIR/config/repos" >"$tmp/configured" || fail "configured repositories unreadable"
+REPOS_FILE="${ABOS_REPOS_FILE:-$HOME_DIR/config/repos}"   # a pass for another owner names no list of this owner's repositories
+if [ -f "$REPOS_FILE" ]; then
+  tr -s '[:space:]' '\n' <"$REPOS_FILE" >"$tmp/configured" || fail "configured repositories unreadable"
   while IFS= read -r r <&3 || [ -n "$r" ]; do
     [ -n "$r" ] || continue
     case "$r" in */*) ;; *) r="$OWNER/$r" ;; esac
@@ -84,13 +85,13 @@ while IFS= read -r repo <&4 || [ -n "$repo" ]; do
     jq -n --arg o "$observed" --slurpfile i "$tmp/issues" --slurpfile a "$tmp/again" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | ($a | map({key: (.number | tostring), value: true}) | from_entries) as $now
       | if all($a[]; $on[.number | tostring] or .updated_at >= $o) and all($i[]; $now[.number | tostring]) then empty else error("changed") end' >/dev/null 2>&1 || fail "issues changed during the read: $repo"
   fi
-  jq -c --slurpfile i "$tmp/issues" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | select($on[.n | tostring]) | del(.n)' "$tmp/comments" >>"$tmp/records" 2>/dev/null || fail "comments unreadable: $repo"
+  jq -c --arg r "$repo" --slurpfile i "$tmp/issues" '($i | map({key: (.number | tostring), value: true}) | from_entries) as $on | select($on[.n | tostring]) | .thread = ($r + "#" + (.n | tostring)) | del(.n)' "$tmp/comments" >>"$tmp/records" 2>/dev/null || fail "comments unreadable: $repo"
   # Over one page of comments, the same: a deletion while another arrives keeps the count and loses a row.
   if [ "$(wc -l <"$tmp/comments")" -ge 100 ]; then
     pages "/repos/$repo/issues/comments?sort=created&direction=asc&per_page=100" '.[] | {id, created_at}' "$tmp/again" || fail "comments unreadable: $repo"
     jq -en --arg o "$observed" --slurpfile c "$tmp/comments" --slurpfile a "$tmp/again" '($c | map({key: (.id | tostring), value: true}) | from_entries) as $had | ($a | map({key: (.id | tostring), value: true}) | from_entries) as $now | all($c[]; $now[.id | tostring]) and all($a[]; $had[.id | tostring] or .created_at >= $o)' >/dev/null 2>&1 || fail "comments changed during the read: $repo"
   fi
-  jq -c 'del(.number, .comments)' "$tmp/issues" >>"$tmp/records" 2>/dev/null || fail "descriptions unreadable: $repo"
+  jq -c --arg r "$repo" '.thread = ($r + "#" + (.number | tostring)) | del(.number, .comments)' "$tmp/issues" >>"$tmp/records" 2>/dev/null || fail "descriptions unreadable: $repo"
   echo "$repo" >>"$tmp/done"
 done 4<"$tmp/names"
 cmp -s "$tmp/names" "$tmp/done" || fail "not every repository was read"
