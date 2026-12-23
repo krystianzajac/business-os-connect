@@ -8,22 +8,11 @@ on:
 permissions:
   contents: read
 jobs:
-  # Only `schema` and `recipe` are required checks, so `schema` also stands for the secret scan: it waits for it and fails unless it succeeded.
-  # `always()` is needed: without it a failed scan makes GitHub skip this job, and a skipped required job counts as passed.
-  schema:
-    needs: [secret-scan]
-    if: always()
+  # The schema work: cancellable, and not a required check by itself. The required `schema` job below judges it.
+  schema-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Require a successful secret scan
-        env:
-          SCAN_RESULT: ${{ needs.secret-scan.result }}
-        run: |
-          if [ "$SCAN_RESULT" != "success" ]; then
-            echo "secret-scan result is '$SCAN_RESULT', not 'success'" >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -66,3 +55,20 @@ jobs:
 
       - name: Scan commits and files
         run: .github/secret-scan.sh "$RUNNER_TEMP/gitleaks"
+
+  # The required status `schema` (with `recipe`). It passes only when the schema tests and the secret scan both succeeded.
+  # `always()` is needed: without it a failed job makes GitHub skip this one, and a skipped required job counts as passed.
+  # It is short and has no checkout, so the long work above stays cancellable.
+  schema:
+    needs: [schema-tests, secret-scan]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every result to be success
+        env:
+          TESTS: ${{ needs.schema-tests.result }}
+          SCAN: ${{ needs.secret-scan.result }}
+        run: |
+          echo "schema tests: $TESTS, secret scan: $SCAN"
+          test "$TESTS" = success && test "$SCAN" = success
