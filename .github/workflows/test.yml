@@ -8,7 +8,8 @@ on:
 permissions:
   contents: read
 jobs:
-  schema:
+  # The schema work: cancellable, and not a required check by itself. The required `schema` job below judges it.
+  schema-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -54,3 +55,20 @@ jobs:
 
       - name: Scan commits and files
         run: .github/secret-scan.sh "$RUNNER_TEMP/gitleaks"
+
+  # The required status `schema` (with `recipe`). It passes only when the schema tests and the secret scan both succeeded.
+  # `always()` is needed: without it a failed job makes GitHub skip this one, and a skipped required job counts as passed.
+  # It is short and has no checkout, so the long work above stays cancellable.
+  schema:
+    needs: [schema-tests, secret-scan]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every result to be success
+        env:
+          TESTS: ${{ needs.schema-tests.result }}
+          SCAN: ${{ needs.secret-scan.result }}
+        run: |
+          echo "schema tests: $TESTS, secret scan: $SCAN"
+          test "$TESTS" = success && test "$SCAN" = success
