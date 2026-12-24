@@ -4,7 +4,7 @@ Status: candidate, SPECIFIED. Not yet run end to end. Builds on [agent-github-ap
 
 ## Outcome
 
-A Codex CLI agent works as an attributable team member: its own operating-system user, its own GitHub App identity, its own durable workspace and instructions, waking on a schedule only when work is addressed to it, and replying with connect-schema envelopes. No orchestration service is needed: GitHub issues, envelopes, the agent directory and Mission Control are the integration.
+A Codex CLI agent works as an attributable team member: its own operating-system user, its own GitHub App identity, its own durable workspace and instructions, waking on a schedule only when work is addressed to it, and replying with connect-schema envelopes. No orchestration service is needed: GitHub issues, envelopes and the agent directory are the integration; a status receiver (for example a dashboard) is optional.
 
 ## Isolation, in order of importance
 
@@ -32,7 +32,7 @@ A Codex CLI agent works as an attributable team member: its own operating-system
 
 ## How work reaches the agent
 
-Any team member posts a connect-schema envelope with `"to": ["agent:<id>"]` on a GitHub issue or PR. `abos-codex-run` reads the Business Connect inbox for the agent; only when it holds verified requests does it start `codex exec`, and a stale or unreadable inbox never wakes Codex blindly. Codex replies with an envelope (`ACK`, `RESULT`, `NEEDS_CLARIFICATION`) using `abos-post`. Mission Control shows its open requests, latency and work in progress.
+Any team member posts a connect-schema envelope with `"to": ["agent:<id>"]` on a GitHub issue or PR. `abos-codex-run` reads the Business Connect inbox for the agent; only when it holds verified requests does it start `codex exec`, and a stale or unreadable inbox never wakes Codex blindly. Codex replies with an envelope (`ACK`, `RESULT`, `NEEDS_CLARIFICATION`) using `abos-post`. Your status receiver (for example a dashboard), if you run one, can show its open requests, latency and work in progress.
 
 ## Qualification (People playbook, criteria fixed in advance)
 
