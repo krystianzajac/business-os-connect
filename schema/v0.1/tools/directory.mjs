@@ -5,11 +5,12 @@
 //   node tools/directory.mjs alpha DIRECTORY.json        (prints the alpha --directory JSON)
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMain } from '../lib/main.js';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
@@ -50,7 +51,7 @@ export function toAlpha(dir) {
   return { principals, wake_from, holders };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [cmd, file] = process.argv.slice(2);
   const dir = JSON.parse(readFileSync(file, 'utf8'));
   if (cmd === 'check') { const r = check(dir); console.log(JSON.stringify(r, null, 2)); process.exit(r.errors.length ? 1 : 0); }
