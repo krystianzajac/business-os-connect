@@ -277,6 +277,64 @@ for p in $pids; do wait "$p"; done
 "$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
   && ok "tokens renewed during a concurrent revoke are all accounted for and revoked" || bad "concurrent renewal" "live=$(live) l0=$l0"
 
+# an unreadable secret store or an unreadable expiry never settles a token: the record stays until
+# GitHub confirms the revocation or a valid expiry time has passed, then recovery accounts for it
+SD="$ABOS_HOME/github-app/t-watch/secrets"
+"$TOOL" --profile t-watch revoke 2>/dev/null; l0="$(live)"
+"$TOOL" --profile t-watch token >/dev/null; kf="$(grep -v '^token-s-' "$IDX" | head -1)"
+chmod 000 "$SD/$kf"
+if cat "$SD/$kf" >/dev/null 2>&1; then
+  echo "  skip unreadable-store checks: file permissions do not stop this user (running as root)"; chmod 600 "$SD/$kf"
+else
+  "$TOOL" --profile t-watch revoke 2>"$WORK/rv.err"; rc=$?
+  [ $rc -ne 0 ] && grep -q 'could not be read' "$WORK/rv.err" && grep -qx "$kf" "$IDX" && [ "$(live)" = $((l0 + 1)) ] \
+    && ok "revoke with an unreadable store keeps the record, reports incomplete, revokes nothing it cannot see" || bad "unreadable revoke" "rc=$rc $(cat "$WORK/rv.err") index=$(cat "$IDX")"
+  m0="$(mints)"; "$TOOL" --profile t-watch token >/dev/null 2>"$WORK/tk.err"; rc=$?
+  [ $rc -ne 0 ] && [ "$(mints)" = "$m0" ] && grep -qx "$kf" "$IDX" && ok "an unreadable cache entry is never replaced: no new mint, record kept" || bad "unreadable replaced" "rc=$rc mints=$m0/$(mints) $(cat "$WORK/tk.err")"
+  chmod 600 "$SD/$kf"
+  "$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+    && ok "after the store recovers, revoke accounts for the kept token" || bad "recovery after unreadable" "live=$(live) l0=$l0"
+fi
+# a superseded entry that cannot be read during renewal is kept, not pruned
+"$TOOL" --profile t-watch token >/dev/null
+ABOS_GH_API_URL=$OFF "$TOOL" --profile t-watch revoke 2>/dev/null; sf="$(grep '^token-s-' "$IDX" | head -1)"
+if [ -n "$sf" ]; then
+  chmod 000 "$SD/$sf"
+  if cat "$SD/$sf" >/dev/null 2>&1; then chmod 600 "$SD/$sf"; echo "  skip unreadable superseded entry check (running as root)"; else
+    "$TOOL" --profile t-watch token --min-ttl 3499 >/dev/null 2>&1
+    grep -qx "$sf" "$IDX" && ok "renewal keeps a superseded entry it cannot read" || bad "sweep pruned unreadable" "$(cat "$IDX")"
+    chmod 600 "$SD/$sf"
+  fi
+else bad "no superseded entry to test"; fi
+"$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+  && ok "every token from the unreadable-store cases is accounted for and revoked" || bad "unreadable accounting" "live=$(live) l0=$l0"
+# a secrets folder that cannot be searched says nothing about its entries: the record stays until it can
+"$TOOL" --profile t-watch token >/dev/null; kd="$(grep -v '^token-s-' "$IDX" | head -1)"
+chmod 000 "$SD"
+if ls "$SD" >/dev/null 2>&1; then
+  chmod 700 "$SD"; echo "  skip unsearchable-folder check: file permissions do not stop this user (running as root)"
+else
+  "$TOOL" --profile t-watch revoke 2>"$WORK/rv.err"; rc=$?
+  chmod 700 "$SD"
+  [ $rc -ne 0 ] && grep -qx "$kd" "$IDX" && [ "$(live)" = $((l0 + 1)) ] \
+    && ok "revoke with an unsearchable secrets folder keeps the record and reports incomplete" || bad "unsearchable folder" "rc=$rc $(cat "$WORK/rv.err") index=$(cat "$IDX")"
+  "$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+    && ok "after the folder is searchable again, revoke accounts for the kept token" || bad "recovery after unsearchable" "live=$(live) l0=$l0"
+fi
+# an unreadable or missing expiry is not proof of expiry
+breakexp() { local f="$SD/$1"; base64 --decode < "$f" | jq -c "$2" | base64 | tr -d '\n' > "$f.new"; mv "$f.new" "$f"; }
+"$TOOL" --profile t-watch token >/dev/null; kf="$(grep -v '^token-s-' "$IDX" | head -1)"
+breakexp "$kf" 'del(.exp)'
+ABOS_GH_API_URL=$OFF "$TOOL" --profile t-watch revoke 2>"$WORK/rv.err"; rc=$?
+[ $rc -ne 0 ] && [ "$(grep -c . "$IDX")" = 1 ] && [ "$(live)" = $((l0 + 1)) ] \
+  && ok "a missing expiry with GitHub unreachable is not treated as expired: record kept" || bad "missing expiry dropped" "rc=$rc live=$(live) index=$(cat "$IDX")"
+"$TOOL" --profile t-watch token --min-ttl 3499 >/dev/null
+sf="$(grep '^token-s-' "$IDX" | head -1)"; [ -n "$sf" ] && breakexp "$sf" '.exp = "soon"'
+"$TOOL" --profile t-watch token --min-ttl 3499 >/dev/null 2>&1
+[ -n "$sf" ] && grep -qx "$sf" "$IDX" && ok "renewal keeps a superseded entry whose expiry is invalid" || bad "sweep pruned invalid expiry" "$(cat "$IDX")"
+"$TOOL" --profile t-watch revoke 2>/dev/null && [ "$(live)" = "$l0" ] && [ ! -s "$IDX" ] \
+  && ok "after recovery, revoke asks GitHub about the entries with invalid expiry and settles them" || bad "invalid expiry accounting" "live=$(live) l0=$l0"
+
 # validate never trusts a cached token: cache one, change the App's grant, validate must show the new grant
 "$TOOL" --profile t-watch token >/dev/null; m0="$(mints)"
 printf '{"metadata":"read","issues":"write"}' > "$WORK/granted.json"

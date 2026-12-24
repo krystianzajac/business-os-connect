@@ -8,12 +8,14 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseInstant, isInstant } from '../lib/instant.js';
+import { withLock } from '../lib/lock.js';
+import { isMain } from '../lib/main.js';
 
-const here = new URL('..', import.meta.url).pathname;
+const here = fileURLToPath(new URL('..', import.meta.url));
 const load = (f) => JSON.parse(readFileSync(join(here, 'schemas', f), 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false });
 addFormats(ajv); ajv.addSchema(load('vocabulary.schema.json'));
@@ -181,9 +183,7 @@ export function lastFromLog(text) {
  * other read error, or a damaged log, throws before admitFn runs and leaves the file as it was. Returns what admitFn returned.
  */
 export function ingest(logFile, admitFn) {
-  const lock = `${logFile}.lock`;
-  try { mkdirSync(lock); } catch { throw new Error('the receipts log is being written by another process'); }
-  try {
+  return withLock(logFile, () => {
     let text = ''; try { text = readFileSync(logFile, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     const out = admitFn(lastFromLog(text));
     if (out.receipts.length) {
@@ -196,10 +196,10 @@ export function ingest(logFile, admitFn) {
       renameSync(tmp, logFile);
     }
     return out;
-  } finally { rmdirSync(lock); }
+  }, 'the receipts log is being written by another process');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [cmd, file, ...rest] = process.argv.slice(2);
   const opt = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
   const read = (f) => { try { return readFileSync(f, 'utf8'); } catch (e) { console.error(`heartbeat: cannot read ${f} (${e.code || e.message})`); process.exit(2); } };

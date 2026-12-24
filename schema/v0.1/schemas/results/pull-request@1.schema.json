@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-business-os.invalid/connect/v0.1/results/pull-request@1.schema.json",
+  "title": "One pull request and its state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "url",
+    "head",
+    "state"
+  ],
+  "properties": {
+    "url": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$",
+      "maxLength": 300
+    },
+    "head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "The full commit id."
+    },
+    "state": {
+      "enum": [
+        "draft",
+        "open",
+        "merged",
+        "closed"
+      ]
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "The branch it goes into."
+    }
+  }
+}

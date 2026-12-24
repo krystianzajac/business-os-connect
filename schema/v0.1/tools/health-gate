@@ -61,7 +61,8 @@ function remember(history, current) {
 function removeScratch(dir, fd, report) {
   if (!dir) return;
   if (fd === undefined) {
-    report({ level: 'warn', reason: 'Scratch ownership unknown, cleanup incomplete' });
+    // It could not be opened, so nothing ran in it: an empty folder goes (rmdir follows no link); anything else stays, reported.
+    try { rmdirSync(dir); } catch { report({ level: 'warn', reason: 'Scratch ownership unknown, cleanup incomplete' }); }
     return;
   }
   try {
