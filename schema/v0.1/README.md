@@ -8,6 +8,8 @@ node tools/envelope.mjs validate fixtures/valid/result-with-evidence.json --rece
 node tools/envelope.mjs render  fixtures/valid/result-with-evidence.json   # block to embed in a comment
 ```
 
+`evidence.label` takes only the five assurance labels (SPECIFIED, TESTED LOCALLY, INTEGRATED, EXTERNALLY ENFORCED, OBSERVED IN OPERATION); a figure status such as `estimate`, `non-binding` or `received` describes a number, not proof, so it goes in the message text and never in `evidence.label` (`fixtures/invalid/figure-status-evidence-label.json`).
+
 ## Private alpha slice
 
 One offline entry point: `npm run alpha:fixture`. It runs `tools/alpha.mjs` on synthetic inputs with a fixed clock: an authoritative source snapshot, then envelope extraction and validation, then sender attribution against a verified directory (login **and** stable user ID; a transport mapped to more than one principal is never attributable), then first-seen and freshness checks using the source's original `created_at` (edits never refresh age), then bounded information-only handling, then a static private projection (status and source link only, never bodies). Fixture output is labelled **replay**. A stale or unreadable source shows no verified rows. Live use: `tools/snapshot-github.sh OWNER/REPO NUMBER [COMMENT_ID]` produces a private snapshot (never commit it).

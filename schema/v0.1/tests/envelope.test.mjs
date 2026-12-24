@@ -35,6 +35,11 @@ test('render then extract round-trips and still validates', () => {
   const out = extract(md);
   assert.deepEqual(out.envelope, env); assert.equal(validate(out.envelope).valid, true);
 });
+test('a figure status is not an evidence label (one field, one meaning)', () => {
+  const env = read('invalid', 'figure-status-evidence-label.json');
+  assert.equal(validate(env).valid, false);
+  assert.deepEqual(validate({ ...env, evidence: [{ ...env.evidence[0], label: 'TESTED LOCALLY' }] }).errors, []);
+});
 test('an ACK cannot request a reply (loop prevention)', () => {
   assert.ok(validate(read('invalid', 'ack-expects-reply.json')).errors.length > 0);
 });
